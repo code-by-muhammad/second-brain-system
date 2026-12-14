@@ -41,6 +41,11 @@ STALE=('DELETE FROM search_vector_embeddings WHERE rowid IN ('
 class Refused(RuntimeError): pass
 
 
+# The search-refresh loader this module installed; any other loader, a wrapper of this one included, must pass the
+# source check. An attribute would not do: anyone can set it, and functools.wraps copies it.
+_installed=None
+
+
 def install():
     """Replace the reviewed method, or raise Refused. Distribution metadata is read before any upstream import."""
     import hashlib
@@ -78,6 +83,7 @@ def install_search_refresh():
     0.23.2, and upstream up to 1.1.0, joins both collections in one statement and buffers every row: a note with 735
     observations and 1,463 relations is 1,075,305 wide rows, gigabytes in whichever process indexes it. The server
     and the index repair call this too; installing twice changes nothing more."""
+    global _installed
     import hashlib
     import inspect
     from importlib import metadata
@@ -87,12 +93,13 @@ def install_search_refresh():
     try:
         from sqlalchemy import text
         from sqlalchemy.orm import selectinload
+        from sqlalchemy.orm.attributes import set_committed_value
         from basic_memory.models import Entity
         from basic_memory.repository import relation_repository as module
     except ImportError:raise Refused('basic_memory_import_failed') from None
     try:
         original=module.RelationRepository.__dict__['load_search_refresh_for_generation']
-        if getattr(original,'replaces',None) is not None:return
+        if original is _installed:return
         source=inspect.getsource(original);joined=module.joinedload
         # The name is rebound for the whole module, so the reviewed loader must be its only user.
         alone=inspect.getsource(module).count('joinedload')==source.count('joinedload')+1
@@ -112,8 +119,13 @@ def install_search_refresh():
             except Exception:pass
             raise
         await session.execute(text('RELEASE search_refresh_load'))
+        if loaded is not None:
+            # The joined statement read observations through ix_observation_entity_id, so in id order; the second
+            # SELECT has no ORDER BY. The search writer keeps the first of two equal permalinks, so restore id order.
+            set_committed_value(loaded.entity,'observations',sorted(loaded.entity.observations,key=lambda row:row.id))
         return loaded
     load_search_refresh_for_generation.replaces=original
+    _installed=load_search_refresh_for_generation
     module.joinedload=observations_apart
     module.RelationRepository.load_search_refresh_for_generation=load_search_refresh_for_generation
 

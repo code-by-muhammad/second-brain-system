@@ -126,6 +126,33 @@ def test_patched_loader_reads_both_statements_from_one_generation(tmp_path,patch
     finally:writer.close()
 
 
+def _observation_ids(path,reverse):
+    """The loader's observations for the seeded note, in the order it returned them."""
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from basic_memory import db
+    async def scenario():
+        engine=_engine(path)
+        try:
+            async with db.scoped_session(async_sessionmaker(engine,expire_on_commit=False)) as session:
+                await session.execute(text('PRAGMA reverse_unordered_selects='+('ON' if reverse else 'OFF')))
+                loaded=await _module().RelationRepository(project_id=1).load_search_refresh_for_generation(session,entity_id=1,generation=5)
+                return [row.id for row in loaded.entity.observations]
+        finally:await engine.dispose()
+    return asyncio.run(scenario())
+
+
+def test_patched_loader_keeps_the_reviewed_observation_order(tmp_path,reviewed):
+    # The search writer keeps the first of two observations with one permalink, so the order decides which survives.
+    writer=_seed(tmp_path/'order.db')
+    try:
+        expected=_observation_ids(tmp_path/'order.db',reverse=False)
+        assert expected==sorted(expected) and len(expected)==OBSERVATIONS
+        worker.install_search_refresh()
+        assert _observation_ids(tmp_path/'order.db',reverse=True)==expected
+    finally:writer.close()
+
+
 def test_installing_twice_changes_nothing_more(patched):
     module=_module();first=module.RelationRepository.__dict__['load_search_refresh_for_generation']
     worker.install_search_refresh()
@@ -142,6 +169,29 @@ def test_changed_loader_or_another_user_of_the_name_is_refused(monkeypatch):
     monkeypatch.setattr(inspect,'getsource',lambda target:real(target)+'\njoinedload(other)' if target is module else real(target))
     with pytest.raises(worker.Refused,match='^search_refresh_not_reviewed$'):worker.install_search_refresh()
     assert module.RelationRepository.__dict__['load_search_refresh_for_generation'] is original
+
+
+def test_foreign_wrapper_is_refused_whatever_it_claims_to_replace(monkeypatch,reviewed,capsys):
+    module=_module()
+    async def wrapper(self,session,*,entity_id,generation):
+        return await reviewed(self,session,entity_id=entity_id,generation=generation)
+    wrapper.replaces=reviewed
+    monkeypatch.setattr(module.RelationRepository,'load_search_refresh_for_generation',wrapper)
+    with pytest.raises(worker.Refused,match='^search_refresh_not_reviewed$'):worker.install_search_refresh()
+    assert worker.guard_search_refresh() is False
+    assert capsys.readouterr().err=='brain server: MEMORY GUARD OFF: search refresh patch refused: search_refresh_not_reviewed\n'
+    assert module.RelationRepository.__dict__['load_search_refresh_for_generation'] is wrapper
+    from sqlalchemy.orm import joinedload
+    assert module.joinedload is joinedload
+
+
+def test_wrapper_of_the_installed_loader_is_refused(monkeypatch,patched):
+    import functools
+    module=_module();installed=module.RelationRepository.__dict__['load_search_refresh_for_generation']
+    @functools.wraps(installed)
+    async def wrapper(self,session,*,entity_id,generation):return None
+    monkeypatch.setattr(module.RelationRepository,'load_search_refresh_for_generation',wrapper)
+    with pytest.raises(worker.Refused,match='^search_refresh_not_reviewed$'):worker.install_search_refresh()
 
 
 def test_failed_second_statement_leaves_no_open_snapshot_on_the_session(tmp_path,patched):
