@@ -73,7 +73,7 @@
     "docs/RELEASE-v0.2.14.md": "669d1680acad45b4e80b500914cacf7a138ab6122b22e8964dcbff72b20ff7e6",
     "docs/RELEASE-v0.2.15.md": "41691e8778e76a0efd27288aa55b0270bec97601cfedb90a1d142ccc0057c27f",
     "docs/RELEASE-v0.2.16.md": "035a2ec01d156b91910b81a115cf35f642d67249726c93bf39d2ca2812576908",
-    "docs/RELEASE-v0.2.17.md": "905a2160f0b33dc1b21df719e05dcbf9200481b8034b4bd55fce0f3b03abbe40",
+    "docs/RELEASE-v0.2.17.md": "b0922923f763d3f7282056078268b0117c8a706c6443d8e1a9a5f3ef1c644c07",
     "docs/RELEASE-v0.2.2.md": "227888524546e695b85355c9e2e73ae5dd7c64537321b1b90587a3b63cc08662",
     "docs/RELEASE-v0.2.3.md": "bd656c12c6e62e4f882d6e8dca714c111c9341d1e0839a486a3e96e6de37598d",
     "docs/RELEASE-v0.2.4.md": "b661ec0ed854e3e657c4091eb94742648a789a4bb0f7ac2bd2fc9a7975be9c5d",
@@ -360,7 +360,7 @@
     "tests/test_worker_state_fault_contracts.py": "8e2276127adcf03e2fa0394440c4cc687d765b35c1afcb64214ea37cee1c733d",
     "tests/test_yaml_constructor_boundaries.py": "2fc2b6ffeb5f82c85fd89fcbc496001d1fc8db7eeab5724a0cad8cf7fb0a32cf",
     "tests/test_yaml_float_constructor_containment.py": "85730d5832db0158ec8d6e76841ef34d4a2911af5407f24020ff2b9187cb96bb",
-    "tests/upgrade_fixture.py": "00ae0d56f25bc7eb9e0044c987893b72181bdd81a50bce9b2260fd78257e7757",
+    "tests/upgrade_fixture.py": "372468102ed88608b4bb56f9cec1cbe4fad32a0c686181932f4fff72e011bff5",
     "update.py": "6c3b2bdab394c8212572c86d8006c6df14403c444cad2d72cef19f6994c4e489",
     "uv.lock": "9a7582c90ede1830098bddb55bb00e3beff648e1845c18c74e637474e1dab431"
   }

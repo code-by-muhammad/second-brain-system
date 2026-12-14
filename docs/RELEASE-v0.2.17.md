@@ -1,6 +1,6 @@
 # v0.2.17 release candidate
 
-filelock moves from 4.2.4 to **4.3.0**. On 14 December 2026 the raw dependency audit of the v0.2.16 lock reported 30 advisories, all against filelock 4.2.4. 4.2.12 still carries them; 4.3.0 is the first release that clears all 30. The audit of this lock reported no finding on the same day. That is a dated observation, not a standing clean-audit claim.
+filelock moves from 4.2.4 to **4.3.0**. On 14 December 2026 the raw dependency audit of the v0.2.16 lock reported 30 advisories, all against filelock 4.2.4. An audit of 4.2.12 on the same day also reported 30 advisories; 4.3.0 is the first release the audit reports clean. The audit of this lock reported no finding on the same day. That is a dated observation, not a standing clean-audit claim.
 
 Nothing else changes. Basic Memory stays pinned to **0.23.2**, and the application, service and updater code is v0.2.16's. See the [v0.2.16 changes](RELEASE-v0.2.16.md) for the index worker, the held deployment and recovery.
 
