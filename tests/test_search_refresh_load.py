@@ -185,6 +185,20 @@ def test_foreign_wrapper_is_refused_whatever_it_claims_to_replace(monkeypatch,re
     assert module.joinedload is joinedload
 
 
+def test_wraps_wrapper_of_the_reviewed_loader_is_refused(monkeypatch,reviewed):
+    # functools.wraps sets __wrapped__, which inspect.getsource follows: the source would hash as reviewed.
+    import functools
+    module=_module()
+    @functools.wraps(reviewed)
+    async def wrapper(self,session,*,entity_id,generation):
+        return await reviewed(self,session,entity_id=entity_id,generation=generation)
+    monkeypatch.setattr(module.RelationRepository,'load_search_refresh_for_generation',wrapper)
+    with pytest.raises(worker.Refused,match='^search_refresh_not_reviewed$'):worker.install_search_refresh()
+    assert module.RelationRepository.__dict__['load_search_refresh_for_generation'] is wrapper
+    from sqlalchemy.orm import joinedload
+    assert module.joinedload is joinedload
+
+
 def test_wrapper_of_the_installed_loader_is_refused(monkeypatch,patched):
     import functools
     module=_module();installed=module.RelationRepository.__dict__['load_search_refresh_for_generation']

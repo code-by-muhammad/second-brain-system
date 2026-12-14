@@ -100,6 +100,8 @@ def install_search_refresh():
     try:
         original=module.RelationRepository.__dict__['load_search_refresh_for_generation']
         if original is _installed:return
+        # getsource follows __wrapped__, so a functools.wraps wrapper would show the reviewed source as its own.
+        if inspect.unwrap(original) is not original:raise Refused('search_refresh_not_reviewed')
         source=inspect.getsource(original);joined=module.joinedload
         # The name is rebound for the whole module, so the reviewed loader must be its only user.
         alone=inspect.getsource(module).count('joinedload')==source.count('joinedload')+1
