@@ -300,7 +300,10 @@ jobs:
               brew unlink openssl@3
             fi
             brew list python@3.12 >/dev/null 2>&1 || brew install --skip-link python@3.12
-            "$(brew --prefix python@3.12)/bin/python3.12" -I -c 'import ssl, sqlite3'
+            # On Intel, prove that python@3.12 still loads ssl with openssl@3 unlinked.
+            if [ '${{ matrix.os }}' = macos-15-intel ]; then
+              "$(brew --prefix python@3.12)/bin/python3.12" -I -c 'import ssl, sqlite3'
+            fi
             export PATH="$(brew --prefix python@3.12)/bin:$PATH"
           fi
           # Hosted Ubuntu covers service-free setup. The container lane covers the user-space service.
