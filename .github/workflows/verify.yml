@@ -293,7 +293,13 @@ jobs:
           setup() { sh bootstrap/setup.sh "$@"; }
           # The Mac prerequisite from the setup guide.
           if [ "$RUNNER_OS" = macOS ]; then
+            # The Intel image links openssl@1.1 over bin/openssl, and Homebrew relinks the
+            # openssl@3 dependency it upgrades for python@3.12, so release that link first.
+            if [ '${{ matrix.os }}' = macos-15-intel ] && brew list openssl@1.1 >/dev/null 2>&1; then
+              brew unlink openssl@1.1
+            fi
             brew list python@3.12 >/dev/null 2>&1 || brew install --skip-link python@3.12
+            "$(brew --prefix python@3.12)/bin/python3.12" -I -c 'import ssl, sqlite3'
             export PATH="$(brew --prefix python@3.12)/bin:$PATH"
           fi
           # Hosted Ubuntu covers service-free setup. The container lane covers the user-space service.
