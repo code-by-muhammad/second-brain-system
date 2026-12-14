@@ -105,7 +105,12 @@ def install_search_refresh():
         # The second SELECT must see the generation the first one fenced. The driver opens no transaction for a
         # SELECT, so each would read its own snapshot; a savepoint opens one, and nests inside a caller's.
         await session.execute(text('SAVEPOINT search_refresh_load'))
-        loaded=await original(self,session,entity_id=entity_id,generation=generation)
+        try:loaded=await original(self,session,entity_id=entity_id,generation=generation)
+        except BaseException:
+            # A caller that keeps this session must not go on reading the old snapshot. The failure is what it is told.
+            try:await session.execute(text('RELEASE search_refresh_load'))
+            except Exception:pass
+            raise
         await session.execute(text('RELEASE search_refresh_load'))
         return loaded
     load_search_refresh_for_generation.replaces=original

@@ -8,16 +8,20 @@ import brain_settings as cfg
 import brain_supervisor as supervisor
 
 LIMIT=256<<20
-# Exit code: 10 when this process could not allocate the limit, plus 1 when the child it started could not either.
+# Exit code: 10 when this process could not allocate the limit, 20 more when it could not allocate 60% of it, plus a
+# tenth of its child's code. The supervisor keeps its own 60% while the child runs, so 11 means each process has the
+# limit to itself: a limit on the job as a whole would refuse the child's 60% and give 13.
 PROGRAM='''
 import subprocess,sys
 sys.path.insert(0,sys.argv[1])
 import brain_process as processes
+limit=int(sys.argv[2]);refused=0
 if sys.argv[3]=='supervisor':
-    processes.PROCESS_MEMORY_LIMIT=int(sys.argv[2]);processes.enter_supervisor_job()
-bytearray(8<<20)
-try:bytearray(int(sys.argv[2]));refused=0
-except MemoryError:refused=10
+    processes.PROCESS_MEMORY_LIMIT=limit;processes.enter_supervisor_job()
+try:held=bytearray(limit*6//10)
+except MemoryError:refused+=20
+try:bytearray(limit)
+except MemoryError:refused+=10
 if sys.argv[3]=='supervisor':refused+=subprocess.run([sys.executable,'-B','-c',sys.argv[4],*sys.argv[1:3],'child']).returncode//10
 sys.exit(refused)
 '''
@@ -61,9 +65,13 @@ def test_server_that_keeps_ending_is_started_less_and_less_often(brain,monkeypat
     # Sixty cycles. The first restart is immediate; after that the wait doubles from 40 seconds.
     assert starts==[0,20,80,180,360,700]
     log=(cfg.ROOT/'logs/service-supervisor.log').read_text(encoding='utf-8').splitlines()
-    assert log[0]=='server ended with exit code 1 after 20 s; next start in 0 s'
-    assert log[-1]=='server ended with exit code 1 after 20 s; next start in 640 s' and len(log)==6
-    # A server that ran for fifteen minutes before it ended starts the count again.
-    owned['_server_started']=clock[0]-supervisor.SERVER_SETTLED_SECONDS
+    assert log[0]=='server ended with exit code 1 after 0 s; next start in 0 s'
+    assert log[-1]=='server ended with exit code 1 after 0 s; next start in 640 s' and len(log)==6
+    # One last seen running 885 seconds after its start, and found ended at 900, has not settled: the count goes on.
+    owned['_server_started']=clock[0]-900;owned['_server_alive']=clock[0]-15
+    supervisor._server_ended(owned,1)
+    assert owned['_server_failures']==7 and owned['_server_not_before']==clock[0]+900
+    # One that was running fifteen minutes after its start begins the count again.
+    owned['_server_alive']=clock[0]
     supervisor._server_ended(owned,1)
     assert owned['_server_failures']==1 and owned['_server_not_before']==clock[0]

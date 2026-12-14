@@ -142,3 +142,27 @@ def test_changed_loader_or_another_user_of_the_name_is_refused(monkeypatch):
     monkeypatch.setattr(inspect,'getsource',lambda target:real(target)+'\njoinedload(other)' if target is module else real(target))
     with pytest.raises(worker.Refused,match='^search_refresh_not_reviewed$'):worker.install_search_refresh()
     assert module.RelationRepository.__dict__['load_search_refresh_for_generation'] is original
+
+
+def test_failed_second_statement_leaves_no_open_snapshot_on_the_session(tmp_path,patched):
+    from sqlalchemy import event,text
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    writer=_seed(tmp_path/'failed.db');selects=[]
+    async def scenario():
+        engine=_engine(tmp_path/'failed.db')
+        @event.listens_for(engine.sync_engine,'before_cursor_execute')
+        def sent(connection,cursor,statement,*rest):
+            if not statement.lstrip().upper().startswith('SELECT entity'):
+                if statement.lstrip().upper().startswith('SELECT OBSERVATION'):selects.append(statement)
+                if len(selects)==1 and statement.lstrip().upper().startswith('SELECT OBSERVATION'):raise RuntimeError('synthetic failure in the second statement')
+        try:
+            async with async_sessionmaker(engine,expire_on_commit=False)() as session:
+                repository=_module().RelationRepository(project_id=1)
+                with pytest.raises(RuntimeError,match='synthetic failure'):
+                    await repository.load_search_refresh_for_generation(session,entity_id=1,generation=5)
+                writer.execute('UPDATE note_content SET db_version=6');writer.commit()
+                # The same session, kept by its caller, sees the generation that has since been published.
+                return (await session.execute(text('SELECT db_version FROM note_content'))).scalar_one()
+        finally:await engine.dispose()
+    try:assert asyncio.run(scenario())==6
+    finally:writer.close()

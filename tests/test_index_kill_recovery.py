@@ -1,8 +1,8 @@
 """A real index run ended at each stage of one note's update, then the worker's full pass. All data is synthetic.
 
 The memory limit can end an indexing process anywhere, so what a kill leaves behind has to be recoverable. 0.23.2
-deletes a note's old search rows and writes its new ones in two transactions. A kill between them leaves the note out
-of search, and the default pass does not write the rows again while the file is unchanged; the full pass does."""
+deletes a note's old search rows and writes its new ones in two transactions, before it commits the note. A kill between
+them leaves the note out of search until a later pass indexes it again; the full pass always does."""
 import json
 from pathlib import Path
 import sqlite3
@@ -31,8 +31,8 @@ sys.argv=['bm',*sys.argv[4:]]
 sys.exit(app())
 '''
 STAGES={'file written, nothing committed':('basic_memory.indexing.batch_indexer:BatchIndexer.index_files',''),
-        'note committed, search refresh not started':('basic_memory.indexing.batch_indexer:BatchIndexer.refresh_indexed_entity_search',''),
-        'old search rows deleted, new ones not written':('basic_memory.repository.search_repository_base:SearchRepositoryBase.bulk_index_items','quaggasecond')}
+        'old search rows deleted, new ones not written':('basic_memory.repository.search_repository_base:SearchRepositoryBase.bulk_index_items','quaggasecond'),
+        'note and search committed, relation refresh not started':('basic_memory.indexing.batch_indexer:BatchIndexer.refresh_indexed_entity_search','')}
 
 
 def _index(arguments,kill=('','')):
@@ -50,6 +50,12 @@ def _search(state):
     return words,relations,pending
 
 
+def _committed(state):
+    connection=sqlite3.connect(state/'memory.db')
+    try:return [row[0] for row in connection.execute('SELECT content FROM observation')]
+    finally:connection.close()
+
+
 @pytest.mark.parametrize('stage',STAGES)
 def test_note_update_killed_at_any_stage_is_whole_after_the_full_pass(brain,stage):
     vault,state=brain
@@ -62,7 +68,12 @@ def test_note_update_killed_at_any_stage_is_whole_after_the_full_pass(brain,stag
     log.write_text('# Log\n\n- [note] second observation quaggasecond\n- cites [[Later]]\n',encoding='utf-8')
     (vault/'Later.md').write_text('# Later\n',encoding='utf-8')
     assert _index(['reindex','-p','brain','--search'],STAGES[stage])==9
-    if stage.startswith('old search rows'):assert _search(state)[0]=={'zebrafirst':0,'quaggasecond':0}
+    # What the kill left: the stage named, not a state that was already whole.
+    left=(_committed(state),_search(state)[0])
+    assert left=={'file written, nothing committed':(['first observation zebrafirst'],{'zebrafirst':2,'quaggasecond':0}),
+                  # 0.23.2 writes the search rows before it commits the note: here the note is still the old one.
+                  'old search rows deleted, new ones not written':(['first observation zebrafirst'],{'zebrafirst':0,'quaggasecond':0}),
+                  'note and search committed, relation refresh not started':(['second observation quaggasecond'],{'zebrafirst':0,'quaggasecond':2})}[stage]
     assert _index(worker.ARGUMENTS[2])==0
     # The new text is searchable, the old text is gone, and the reference is resolved in the search row too.
     assert _search(state)==({'zebrafirst':0,'quaggasecond':2},[('Log -> Later',1)],0)
