@@ -31,7 +31,7 @@ import basic_memory.mcp.tools
 from basic_memory.mcp.server import mcp
 from basic_memory.mcp.tools.search import search_notes
 import brain_index_worker
-brain_index_worker.install_search_refresh()  # The server indexes every changed note in this process.
+brain_index_worker.guard_search_refresh()  # The server indexes every changed note in this process.
 from fastmcp.server.auth import TokenVerifier, AccessToken
 import brain_store as store
 
@@ -121,6 +121,8 @@ def brain_health() -> dict:
     health={'status':'running','time':store.stamp(),'vault_exists':store.VAULT.is_dir(),
             'database_exists':(store.STATE/'memory.db').exists(),'mode':'local','version':cfg.VERSION,
             'retrieval_version':'basic-memory 0.23.2','device_id':cfg.DEVICE_ID,'device_role':cfg.ROLE}
+    import brain_process
+    health['memory_guard']=brain_process.memory_guard()
     health['current_index_coverage']={'status':'not checked','command':'brain_cli.py index status',
                                     'guidance':'Run the read-only current coverage check after imports; cached bootstrap is historical.'}
     try:

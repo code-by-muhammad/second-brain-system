@@ -18,6 +18,9 @@ import brain_process as processes
 limit=int(sys.argv[2]);refused=0
 if sys.argv[3]=='supervisor':
     processes.PROCESS_MEMORY_LIMIT=limit;processes.enter_supervisor_job()
+    assert processes.process_memory_limit()==limit
+# A child started inside the job is told the limit; one started outside it reports the guard as off.
+assert processes.memory_guard()=={'search_refresh_patch':'off','process_limit_bytes':limit if sys.argv[3]=='supervisor' or len(sys.argv)==4 else 'off'}
 try:held=bytearray(limit*6//10)
 except MemoryError:refused+=20
 try:bytearray(limit)
@@ -75,3 +78,29 @@ def test_server_that_keeps_ending_is_started_less_and_less_often(brain,monkeypat
     owned['_server_alive']=clock[0]
     supervisor._server_ended(owned,1)
     assert owned['_server_failures']==1 and owned['_server_not_before']==clock[0]
+
+
+@pytest.mark.skipif(sys.platform!='win32',reason='Windows Job Object limit.')
+@pytest.mark.parametrize('refused,outcome',[((0x2100,),'contained without the limit'),((0x2100,0x2000),'refused')])
+def test_supervisor_runs_without_the_limit_but_never_without_containment(monkeypatch,refused,outcome):
+    import ctypes
+    from brain_windows_process import _ExtendedLimit
+    calls=[]
+
+    class Api:
+        def CreateJobObjectW(self,*arguments):return 7
+        def GetCurrentProcess(self):return 9
+        def SetInformationJobObject(self,job,kind,value,size):
+            flags=ctypes.cast(value,ctypes.POINTER(_ExtendedLimit)).contents.BasicLimitInformation.LimitFlags
+            calls.append(flags);return flags not in refused
+        def AssignProcessToJobObject(self,job,process):calls.append('assigned');return True
+        def CloseHandle(self,job):calls.append('closed')
+
+    monkeypatch.setattr(processes,'_api',Api);monkeypatch.setattr(processes,'_JOB',None)
+    if outcome=='refused':
+        with pytest.raises(processes.OwnershipError):processes.enter_supervisor_job()
+        assert calls==[0x2100,0x2000,'closed'] and processes._JOB is None
+    else:
+        processes.enter_supervisor_job()
+        assert calls==[0x2100,0x2000,'assigned'] and processes._JOB==7
+        assert processes.memory_guard()['process_limit_bytes']=='off'

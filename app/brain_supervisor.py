@@ -197,6 +197,9 @@ if __name__=='__main__':
         entry_environment(__import__('os').environ.keys())
     processes.validate_environment(entrypoint=True)
     processes.enter_supervisor_job()
+    if __import__('os').name=='nt' and processes.process_memory_limit() is None:
+        (cfg.ROOT/'logs').mkdir(parents=True,exist_ok=True)
+        with (cfg.ROOT/'logs/service-supervisor.log').open('a',encoding='utf-8') as log:log.write('MEMORY GUARD OFF: the process memory limit could not be applied; the service runs without it\n')
     owned={}
     while True:
         try: main(owned)

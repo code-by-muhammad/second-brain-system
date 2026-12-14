@@ -118,6 +118,18 @@ def install_search_refresh():
     module.RelationRepository.load_search_refresh_for_generation=load_search_refresh_for_generation
 
 
+def guard_search_refresh():
+    """The server's form: install the patch, or say loudly that it is off and go on.
+
+    The patch is a memory guard, not a security control. A server that refused to start would stop every capture;
+    one that runs without the patch still has the process memory limit, and brain_health reports the patch as off."""
+    try:install_search_refresh()
+    except Refused as error:
+        print('brain server: MEMORY GUARD OFF: search refresh patch refused: '+str(error),file=sys.stderr,flush=True)
+        return False
+    return True
+
+
 def released():
     """True once the launcher sends the start line. End of input means the launcher ended first."""
     import threading

@@ -166,3 +166,19 @@ def test_failed_second_statement_leaves_no_open_snapshot_on_the_session(tmp_path
         finally:await engine.dispose()
     try:assert asyncio.run(scenario())==6
     finally:writer.close()
+
+
+def test_server_form_reports_a_refused_patch_and_does_not_stop(monkeypatch,capsys):
+    module=_module()
+    async def changed(self,session,*,entity_id,generation):return None
+    monkeypatch.setattr(module.RelationRepository,'load_search_refresh_for_generation',changed)
+    assert worker.guard_search_refresh() is False
+    assert capsys.readouterr().err=='brain server: MEMORY GUARD OFF: search refresh patch refused: search_refresh_not_reviewed\n'
+    import brain_process
+    assert brain_process.memory_guard()['search_refresh_patch']=='off'
+
+
+def test_server_form_installs_the_reviewed_patch(reviewed,capsys):
+    assert worker.guard_search_refresh() is True and capsys.readouterr().err==''
+    import brain_process
+    assert brain_process.memory_guard()['search_refresh_patch']=='on'
