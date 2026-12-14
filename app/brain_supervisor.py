@@ -120,10 +120,11 @@ def main(owned=None):
                         # Otherwise a zombie still holds the socket and the next check
                         # reports several listeners and never starts a replacement.
                         if child is not None and child.poll() is not None:
-                            _server_ended(owned,child.returncode)
+                            code=child.poll()
                             owned.pop('server', None)
                             child = None
                             _publish_owned(owned)
+                            _server_ended(owned,code)
                         identity=processes.listener_identity()
                         listening=identity is not None
                         if not listening and child is None and time.monotonic()>=owned.get('_server_not_before',0):
