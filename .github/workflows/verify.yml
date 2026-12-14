@@ -293,10 +293,11 @@ jobs:
           setup() { sh bootstrap/setup.sh "$@"; }
           # The Mac prerequisite from the setup guide.
           if [ "$RUNNER_OS" = macOS ]; then
-            # The Intel image links openssl@1.1 over bin/openssl, and Homebrew relinks the
-            # openssl@3 dependency it upgrades for python@3.12, so release that link first.
-            if [ '${{ matrix.os }}' = macos-15-intel ] && brew list openssl@1.1 >/dev/null 2>&1; then
-              brew unlink openssl@1.1
+            # On Intel, python@3.12 upgrades the image's linked openssl@3 to the now keg-only
+            # release, and relinking it hits the image's bin/openssl link to openssl@1.1.
+            # Unlinked first, the upgrade leaves openssl@3 keg-only as the formula intends.
+            if [ '${{ matrix.os }}' = macos-15-intel ] && brew list openssl@3 >/dev/null 2>&1; then
+              brew unlink openssl@3
             fi
             brew list python@3.12 >/dev/null 2>&1 || brew install --skip-link python@3.12
             "$(brew --prefix python@3.12)/bin/python3.12" -I -c 'import ssl, sqlite3'
