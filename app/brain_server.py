@@ -30,6 +30,8 @@ init_mcp_logging()
 import basic_memory.mcp.tools
 from basic_memory.mcp.server import mcp
 from basic_memory.mcp.tools.search import search_notes
+import brain_index_worker
+brain_index_worker.install_search_refresh()  # The server indexes every changed note in this process.
 from fastmcp.server.auth import TokenVerifier, AccessToken
 import brain_store as store
 

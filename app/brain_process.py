@@ -739,13 +739,19 @@ def listener_identity(*, deadline=None):
         if supervisor is not None:supervisor.close()
 
 
+# The most memory one service process may commit on Windows. A healthy server holds about 0.6 GB; a query that
+# buffers a huge result took it past 24 GB. Above this an allocation fails inside that process instead.
+PROCESS_MEMORY_LIMIT=4<<30
+
+
 def enter_supervisor_job():
     global _JOB
     if os.name!='nt' or _JOB is not None:return
     from brain_windows_process import _ExtendedLimit
     api=_api();job=api.CreateJobObjectW(None,None)
     if not job:raise OwnershipError('Supervisor containment could not be created.')
-    limits=_ExtendedLimit();limits.BasicLimitInformation.LimitFlags=0x2000
+    # 0x2000 ends every process with the job; 0x100 applies the memory limit to each process in it, children included.
+    limits=_ExtendedLimit();limits.BasicLimitInformation.LimitFlags=0x2000|0x100;limits.ProcessMemoryLimit=PROCESS_MEMORY_LIMIT
     if not api.SetInformationJobObject(job,9,ctypes.byref(limits),ctypes.sizeof(limits)) or not api.AssignProcessToJobObject(job,api.GetCurrentProcess()):
         api.CloseHandle(job);raise OwnershipError('Supervisor containment could not be established; no children started.')
     _JOB=job  # The sole non-inherited handle closes when this interpreter exits.

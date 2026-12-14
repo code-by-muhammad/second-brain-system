@@ -6,6 +6,7 @@ import brain_process as processes
 import brain_service as service
 
 INDEX_RECONCILE_SECONDS=900
+SERVER_SETTLED_SECONDS=900
 
 
 def _bootstrap_admitted():
@@ -75,6 +76,18 @@ def _maintenance_due(owned):
     return time.monotonic()-owned.get('_maintenance_finished',0)>900
 
 
+def _server_ended(owned,code):
+    """Hold back a server that keeps ending early: no wait after the first time, then 40 s, 80 s, up to 15 minutes.
+
+    One that reaches its memory limit on the same note again would otherwise be started every cycle."""
+    now=time.monotonic();lived=now-owned.get('_server_started',now)
+    owned['_server_failures']=failures=1 if lived>=SERVER_SETTLED_SECONDS else owned.get('_server_failures',0)+1
+    wait=0 if failures==1 else min(SERVER_SETTLED_SECONDS,20*2**(failures-1))
+    owned['_server_not_before']=now+wait
+    with (cfg.ROOT/'logs/service-supervisor.log').open('a',encoding='utf-8') as log:
+        log.write('server ended with exit code %s after %d s; next start in %d s\n'%(code,lived,wait))
+
+
 def _publish_owned(owned):
     # Publish only this process's live handles, never adopt cached registry PIDs.
     import os
@@ -107,16 +120,17 @@ def main(owned=None):
                         # Otherwise a zombie still holds the socket and the next check
                         # reports several listeners and never starts a replacement.
                         if child is not None and child.poll() is not None:
+                            _server_ended(owned,child.returncode)
                             owned.pop('server', None)
                             child = None
                             _publish_owned(owned)
                         identity=processes.listener_identity()
                         listening=identity is not None
-                        if not listening and child is None:
+                        if not listening and child is None and time.monotonic()>=owned.get('_server_not_before',0):
                             with (cfg.ROOT/'logs/service-server.log').open('ab') as log:
                                 child=subprocess.Popen([str(cfg.PYTHON),str(cfg.ROOT/'app/brain_server.py')],stdin=subprocess.DEVNULL,stdout=log,stderr=log,env=cfg.environment(),**cfg.child_options())
                                 _enrol_child('server',child)
-                                owned['server']=child
+                                owned['server']=child;owned['_server_started']=time.monotonic()
                                 _publish_owned(owned)
                         # A finished maintenance pass is recorded first, so the repair that waited for it can start
                         # in this same cycle.

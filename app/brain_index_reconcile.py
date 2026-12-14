@@ -59,6 +59,8 @@ def _permitted(relative):
 
 
 async def _repair(plan, counts, cursors, eligible, manifest):
+    import brain_index_worker
+    brain_index_worker.install_search_refresh()  # The repair indexes in this process.
     from basic_memory import db
     from basic_memory.config import ConfigManager
     from basic_memory.ignore_utils import should_ignore_path

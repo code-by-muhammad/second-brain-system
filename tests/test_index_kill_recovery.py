@@ -1,0 +1,68 @@
+"""A real index run ended at each stage of one note's update, then the worker's full pass. All data is synthetic.
+
+The memory limit can end an indexing process anywhere, so what a kill leaves behind has to be recoverable. 0.23.2
+deletes a note's old search rows and writes its new ones in two transactions. A kill between them leaves the note out
+of search, and the default pass does not write the rows again while the file is unchanged; the full pass does."""
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import pytest
+import brain_index_worker as worker
+import brain_settings as cfg
+
+# The worker's own patches and command line. One upstream coroutine ends the process when it is called, or, where
+# several notes pass through it, when it is called with the word that only the updated note carries.
+PROGRAM='''
+import importlib,os,sys
+sys.path.insert(0,sys.argv[1])
+import brain_index_worker as worker
+worker.install();worker.install_search_refresh()
+if sys.argv[2]:
+    module,_,name=sys.argv[2].partition(':');owner,_,method=name.partition('.')
+    owner=getattr(importlib.import_module(module),owner);original=getattr(owner,method);word=sys.argv[3]
+    async def ended(*arguments,**options):
+        if word in repr((arguments,options)):os._exit(9)
+        return await original(*arguments,**options)
+    setattr(owner,method,ended)
+from basic_memory.cli.main import app
+sys.argv=['bm',*sys.argv[4:]]
+sys.exit(app())
+'''
+STAGES={'file written, nothing committed':('basic_memory.indexing.batch_indexer:BatchIndexer.index_files',''),
+        'note committed, search refresh not started':('basic_memory.indexing.batch_indexer:BatchIndexer.refresh_indexed_entity_search',''),
+        'old search rows deleted, new ones not written':('basic_memory.repository.search_repository_base:SearchRepositoryBase.bulk_index_items','quaggasecond')}
+
+
+def _index(arguments,kill=('','')):
+    return subprocess.run([sys.executable,'-B','-c',PROGRAM,str(Path(worker.__file__).parent),*kill,*arguments],
+                          env=cfg.environment(),capture_output=True,timeout=300).returncode
+
+
+def _search(state):
+    with sqlite3.connect(state/'memory.db') as connection:
+        words={word:connection.execute('SELECT count(*) FROM search_index WHERE search_index MATCH ?',(word,)).fetchone()[0]
+               for word in ('zebrafirst','quaggasecond')}
+        relations=connection.execute("SELECT title,to_id IS NOT NULL FROM search_index WHERE type='relation'").fetchall()
+        pending=connection.execute('SELECT count(*) FROM relation_search_refresh WHERE publication_generation IS NULL').fetchone()[0]
+    connection.close()
+    return words,relations,pending
+
+
+@pytest.mark.parametrize('stage',STAGES)
+def test_note_update_killed_at_any_stage_is_whole_after_the_full_pass(brain,stage):
+    vault,state=brain
+    (state/'config.json').write_text(json.dumps({'projects':{'brain':str(vault)},'default_project':'brain'}),encoding='utf-8')
+    log=vault/'Log.md'
+    # The note cites one that does not exist yet, as the wiki log does: a forward reference.
+    log.write_text('# Log\n\n- [note] first observation zebrafirst\n- cites [[Later]]\n',encoding='utf-8')
+    assert _index(worker.ARGUMENTS[2])==0
+    assert _search(state)==({'zebrafirst':2,'quaggasecond':0},[('Log',0)],0)
+    log.write_text('# Log\n\n- [note] second observation quaggasecond\n- cites [[Later]]\n',encoding='utf-8')
+    (vault/'Later.md').write_text('# Later\n',encoding='utf-8')
+    assert _index(['reindex','-p','brain','--search'],STAGES[stage])==9
+    if stage.startswith('old search rows'):assert _search(state)[0]=={'zebrafirst':0,'quaggasecond':0}
+    assert _index(worker.ARGUMENTS[2])==0
+    # The new text is searchable, the old text is gone, and the reference is resolved in the search row too.
+    assert _search(state)==({'zebrafirst':0,'quaggasecond':2},[('Log -> Later',1)],0)
