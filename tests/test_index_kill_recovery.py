@@ -33,6 +33,9 @@ sys.exit(app())
 STAGES={'file written, nothing committed':('basic_memory.indexing.batch_indexer:BatchIndexer.index_files',''),
         'old search rows deleted, new ones not written':('basic_memory.repository.search_repository_base:SearchRepositoryBase.bulk_index_items','quaggasecond'),
         'note and search committed, relation refresh not started':('basic_memory.indexing.batch_indexer:BatchIndexer.refresh_indexed_entity_search','')}
+# The wiki log's own case: the note is unchanged, the note it cites appears, and the kill comes while the log's search
+# rows are being refreshed for the resolved reference. The pending marker is what a later pass works from.
+PENDING=('basic_memory.indexing.batch_indexer:RelationResolutionSearchWriter.index_entities','')
 
 
 def _index(arguments,kill=('','')):
@@ -77,3 +80,17 @@ def test_note_update_killed_at_any_stage_is_whole_after_the_full_pass(brain,stag
     assert _index(worker.ARGUMENTS[2])==0
     # The new text is searchable, the old text is gone, and the reference is resolved in the search row too.
     assert _search(state)==({'zebrafirst':0,'quaggasecond':2},[('Log -> Later',1)],0)
+
+
+@pytest.mark.parametrize('recovery',[['reindex','-p','brain','--search'],worker.ARGUMENTS[2]],ids=['default pass','full pass'])
+def test_pending_search_refresh_of_an_unchanged_note_is_finished_by_a_later_pass(brain,recovery):
+    vault,state=brain
+    (state/'config.json').write_text(json.dumps({'projects':{'brain':str(vault)},'default_project':'brain'}),encoding='utf-8')
+    (vault/'Log.md').write_text('# Log\n\n- [note] first observation zebrafirst\n- cites [[Later]]\n',encoding='utf-8')
+    assert _index(worker.ARGUMENTS[2])==0
+    (vault/'Later.md').write_text('# Later\n',encoding='utf-8')
+    assert _index(['reindex','-p','brain','--search'],PENDING)==9
+    # The kill left the log's search row unresolved and one refresh marker to say so.
+    assert _search(state)==({'zebrafirst':2,'quaggasecond':0},[('Log',0)],1)
+    assert _index(recovery)==0
+    assert _search(state)==({'zebrafirst':2,'quaggasecond':0},[('Log -> Later',1)],0)

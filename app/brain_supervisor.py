@@ -80,7 +80,8 @@ def _server_ended(owned,code):
     """Hold back a server that keeps ending early: no wait after the first time, then 40 s, 80 s, up to 15 minutes.
 
     One that reaches its memory limit on the same note again would otherwise be started every cycle."""
-    # Its life is counted to the last cycle that saw it running, not to the cycle that found it ended.
+    # Its life is counted to the last cycle that saw it running, not to the cycle that found it ended: the exit
+    # itself is not timed. A server counts as settled only when a cycle saw it running fifteen minutes after its start.
     now=time.monotonic();started=owned.get('_server_started',now);lived=owned.get('_server_alive',started)-started
     owned['_server_failures']=failures=1 if lived>=SERVER_SETTLED_SECONDS else owned.get('_server_failures',0)+1
     wait=0 if failures==1 else min(SERVER_SETTLED_SECONDS,20*2**(failures-1))
