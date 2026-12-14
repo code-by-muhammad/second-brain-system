@@ -36,7 +36,8 @@ UNRELEASED_EXIT=75
 GUARD_REASON='index_worker_guard_refused'
 REVIEWED_BASIC_MEMORY='0.23.2'
 GUARD_REASONS=('linked_worker_script','basic_memory_missing','basic_memory_version_not_reviewed','basic_memory_import_failed',
-               'vector_cleanup_missing','vector_cleanup_unreadable','vector_cleanup_not_reviewed')
+               'vector_cleanup_missing','vector_cleanup_unreadable','vector_cleanup_not_reviewed',
+               'search_refresh_not_reviewed')
 GUARD_MARKER=b'index worker: guard_refused:'
 # Every basic_memory module app/brain_index.py imports when it is used; a test keeps this equal to that source.
 UPSTREAM=('basic_memory.ignore_utils','basic_memory.index.filesystem','basic_memory.file_utils',
