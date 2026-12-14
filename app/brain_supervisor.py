@@ -198,8 +198,14 @@ if __name__=='__main__':
     processes.validate_environment(entrypoint=True)
     processes.enter_supervisor_job()
     if __import__('os').name=='nt' and processes.process_memory_limit() is None:
-        (cfg.ROOT/'logs').mkdir(parents=True,exist_ok=True)
-        with (cfg.ROOT/'logs/service-supervisor.log').open('a',encoding='utf-8') as log:log.write('MEMORY GUARD OFF: the process memory limit could not be applied; the service runs without it\n')
+        warning='MEMORY GUARD OFF: the process memory limit could not be applied; the service runs without it'
+        # Only a warning: a log that cannot be written sends it to standard error, and nothing here stops the start.
+        try:
+            (cfg.ROOT/'logs').mkdir(parents=True,exist_ok=True)
+            with (cfg.ROOT/'logs/service-supervisor.log').open('a',encoding='utf-8') as log:log.write(warning+'\n')
+        except OSError:
+            try:print('brain supervisor: '+warning,file=__import__('sys').stderr,flush=True)
+            except (OSError,ValueError):pass
     owned={}
     while True:
         try: main(owned)

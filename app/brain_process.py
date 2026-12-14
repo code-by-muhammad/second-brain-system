@@ -742,14 +742,14 @@ def listener_identity(*, deadline=None):
 # The most memory one service process may commit on Windows. A healthy server holds about 0.6 GB; a query that
 # buffers a huge result took it past 24 GB. Above this an allocation fails inside that process instead.
 PROCESS_MEMORY_LIMIT=4<<30
-LIMIT_VARIABLE='BRAIN_PROCESS_MEMORY_LIMIT'
+JOB_VARIABLE='BRAIN_SUPERVISOR_JOB'
 
 
 def enter_supervisor_job():
     global _JOB
     if os.name!='nt' or _JOB is not None:return
     from brain_windows_process import _ExtendedLimit
-    os.environ.pop(LIMIT_VARIABLE,None)
+    os.environ.pop(JOB_VARIABLE,None)
     api=_api();job=api.CreateJobObjectW(None,None)
     if not job:raise OwnershipError('Supervisor containment could not be created.')
     # 0x2000 ends every process with the job; 0x100 applies the memory limit to each process in it, children included.
@@ -763,26 +763,45 @@ def enter_supervisor_job():
     if limited is False or not api.AssignProcessToJobObject(job,api.GetCurrentProcess()):
         api.CloseHandle(job);raise OwnershipError('Supervisor containment could not be established; no children started.')
     _JOB=job  # The sole non-inherited handle closes when this interpreter exits.
-    # Every child inherits this. A child cannot ask Windows itself: the interpreter's launcher puts it in a job of
-    # its own inside this one, and a query answers for that inner job only.
-    if limited:os.environ[LIMIT_VARIABLE]=str(PROCESS_MEMORY_LIMIT)
+    # Every child inherits where to find this job. A child cannot ask Windows for its own job: the interpreter's
+    # launcher puts it in a job of its own inside this one, and a query answers for that inner job only.
+    if limited:os.environ[JOB_VARIABLE]=f'{os.getpid()}:{job}'
 
 
-def process_memory_limit():
-    """Bytes each process may commit in the innermost job of this process; None when that job sets no such limit.
+def process_memory_limit(job=None):
+    """Bytes each process may commit in the given job, or the innermost job of this process; None when it sets none.
 
-    True for the supervisor, which has just entered its own job. Not for its children; they use memory_guard()."""
+    The innermost job is the supervisor's own once it has entered it. Not for its children; they use memory_guard()."""
     if os.name!='nt':return None
     from brain_windows_process import _ExtendedLimit
     limits=_ExtendedLimit()
-    if not _api().QueryInformationJobObject(None,9,ctypes.byref(limits),ctypes.sizeof(limits),None):return None
+    if not _api().QueryInformationJobObject(job,9,ctypes.byref(limits),ctypes.sizeof(limits),None):return None
     return limits.ProcessMemoryLimit if limits.BasicLimitInformation.LimitFlags&0x100 else None
+
+
+def _supervisor_limit():
+    """The limit of the supervisor's job, read from that job, and only while this process is a member of it.
+
+    The variable says where to look and vouches for nothing: a stale, copied or invented value finds no job that
+    holds this process, and Windows answers both questions. The copied handle is held only for these two calls."""
+    try:pid,handle=(int(part) for part in os.environ.get(JOB_VARIABLE,'').split(':'))
+    except ValueError:return None
+    api=_api();job=wt.HANDLE();inside=wt.BOOL()
+    try:supervisor=api.OpenProcess(0x40,False,pid)  # PROCESS_DUP_HANDLE
+    except ctypes.ArgumentError:return None
+    if not supervisor:return None
+    try:copied=api.DuplicateHandle(supervisor,handle,api.GetCurrentProcess(),ctypes.byref(job),0x4,False,0)  # JOB_OBJECT_QUERY
+    except ctypes.ArgumentError:copied=False
+    finally:api.CloseHandle(supervisor)
+    if not copied:return None
+    try:return process_memory_limit(job) if api.IsProcessInJob(api.GetCurrentProcess(),job,ctypes.byref(inside)) and inside else None
+    finally:api.CloseHandle(job)
 
 
 def memory_guard():
     """What brain_health reports: whether this process carries the search-refresh patch and a memory limit."""
     module=sys.modules.get('basic_memory.repository.relation_repository')
     loader=getattr(getattr(module,'RelationRepository',None),'load_search_refresh_for_generation',None)
-    limit=os.environ.get(LIMIT_VARIABLE,'')
+    limit=_supervisor_limit() if os.name=='nt' else 'not available on this platform'
     return {'search_refresh_patch':'on' if getattr(loader,'replaces',None) is not None else 'off',
-            'process_limit_bytes':int(limit) if limit.isdigit() else 'off' if os.name=='nt' else 'not available on this platform'}
+            'process_limit_bytes':'off' if limit is None else limit}

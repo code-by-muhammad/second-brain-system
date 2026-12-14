@@ -104,3 +104,83 @@ def test_supervisor_runs_without_the_limit_but_never_without_containment(monkeyp
         processes.enter_supervisor_job()
         assert calls==[0x2100,0x2000,'assigned'] and processes._JOB==7
         assert processes.memory_guard()['process_limit_bytes']=='off'
+
+
+# A supervisor that has entered its job and waits; it prints the BRAIN variables every child of it inherits.
+SUPERVISOR='''
+import json,os,sys
+sys.path.insert(0,sys.argv[1])
+import brain_process as processes
+processes.PROCESS_MEMORY_LIMIT=int(sys.argv[2]);processes.enter_supervisor_job()
+print(json.dumps({key:value for key,value in os.environ.items() if key.startswith('BRAIN_')}),flush=True)
+sys.stdin.read()
+'''
+REPORT='''
+import json,sys
+sys.path.insert(0,sys.argv[1])
+import brain_process as processes
+print(json.dumps(processes.memory_guard()['process_limit_bytes']))
+'''
+
+def _reported(environment):
+    import json,os
+    clean={key:value for key,value in os.environ.items() if not key.startswith('BRAIN_')}
+    done=subprocess.run([sys.executable,'-B','-c',REPORT,str(Path(processes.__file__).parent)],env={**clean,**environment},
+                        capture_output=True,text=True,timeout=120)
+    assert done.returncode==0,done.stderr
+    return json.loads(done.stdout)
+
+
+@pytest.mark.skipif(sys.platform!='win32',reason='Windows Job Object limit.')
+def test_a_process_outside_the_limited_job_never_reports_the_limit():
+    import json
+    supervisor=subprocess.Popen([sys.executable,'-B','-c',SUPERVISOR,str(Path(processes.__file__).parent),str(LIMIT)],
+                                stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+    try:
+        inherited=json.loads(supervisor.stdout.readline())
+        assert inherited
+        # What a child of that supervisor would inherit, given to a process started outside its job.
+        assert _reported(inherited)=='off'
+        # A value left over from another environment, and one that is not a number at all.
+        assert _reported({'BRAIN_PROCESS_MEMORY_LIMIT':str(4<<30)})=='off'
+        assert _reported({'BRAIN_PROCESS_MEMORY_LIMIT':'²'})=='off'
+    finally:
+        supervisor.stdin.close();supervisor.wait(timeout=60)
+    # The supervisor has ended; what it handed out refers to nothing now.
+    assert _reported(inherited)=='off'
+
+
+@pytest.mark.parametrize('value',['²','4294967296','1:2:3','x:y','-1:-1','99999999999999999999:7',''])
+def test_memory_guard_never_raises_on_a_malformed_reference(monkeypatch,value):
+    monkeypatch.setenv('BRAIN_SUPERVISOR_JOB',value);monkeypatch.setenv('BRAIN_PROCESS_MEMORY_LIMIT',value)
+    assert processes.memory_guard()['process_limit_bytes']==('off' if sys.platform=='win32' else 'not available on this platform')
+
+
+def test_memory_guard_reports_no_limit_on_other_platforms_whatever_the_environment(monkeypatch):
+    import os
+    monkeypatch.setenv('BRAIN_PROCESS_MEMORY_LIMIT',str(4<<30))
+    with monkeypatch.context() as patch:
+        patch.setattr(os,'name','posix')
+        reported=processes.memory_guard()['process_limit_bytes']
+    assert reported=='not available on this platform'
+
+
+@pytest.mark.skipif(sys.platform!='win32',reason='Windows Job Object limit.')
+@pytest.mark.parametrize('log_writable',[True,False])
+def test_supervisor_starts_when_the_memory_guard_warning_cannot_be_logged(brain,monkeypatch,capsys,log_writable):
+    import runpy
+    import filelock
+    from supervisor_fixture import install
+    install(monkeypatch,supervisor)
+    monkeypatch.setattr(processes,'process_memory_limit',lambda *arguments:None)
+    log=cfg.ROOT/'logs/service-supervisor.log'
+    if not log_writable:log.mkdir()  # A folder where the log should be: opening it to append fails.
+
+    def started(*arguments,**options):raise EndObservation
+    monkeypatch.setattr(filelock,'FileLock',started)
+    with pytest.raises(EndObservation):runpy.run_path(supervisor.__file__,run_name='__main__')
+    line='MEMORY GUARD OFF: the process memory limit could not be applied; the service runs without it'
+    if log_writable:
+        assert log.read_text(encoding='utf-8')==line+'\n' and capsys.readouterr().err==''
+    else:
+        assert capsys.readouterr().err=='brain supervisor: '+line+'\n'
