@@ -14,12 +14,15 @@ ARGUMENTS=(['reindex','-p','brain'],['reindex','-p','brain','--full'],['reindex'
 REVIEWED_VERSION='0.23.2'
 # sha256 of inspect.getsource(SQLiteVecIndex.delete_orphans) in basic-memory 0.23.2.
 REVIEWED_SHA256='e4200587c6af4991695b6334d29c63d4fe41bff242c85424b983a3a0d2b60056'
+# sha256 of inspect.getsource(RelationRepository.load_search_refresh_for_generation) in basic-memory 0.23.2.
+REFRESH_SHA256='a538b086d5b49c7ce1a337f6aa51559f5480a3d55d1410a4bf3edc6e115c6d4a'
 GUARD_EXIT=78
 UNRELEASED_EXIT=75
 RELEASE=b'start\n'
 RELEASE_SECONDS=30
 REASONS=('linked_worker_script','basic_memory_missing','basic_memory_version_not_reviewed','basic_memory_import_failed',
-         'vector_cleanup_missing','vector_cleanup_unreadable','vector_cleanup_not_reviewed')
+         'vector_cleanup_missing','vector_cleanup_unreadable','vector_cleanup_not_reviewed',
+         'search_refresh_not_reviewed')
 # Global, as in 0.23.2 and 0.24.0: a vector with no chunk row at all belongs to no project.
 ORPHANS=('DELETE FROM search_vector_embeddings WHERE rowid IN ('
          'SELECT rowid FROM search_vector_embeddings EXCEPT SELECT id FROM search_vector_chunks)')
@@ -36,6 +39,11 @@ STALE=('DELETE FROM search_vector_embeddings WHERE rowid IN ('
 
 
 class Refused(RuntimeError): pass
+
+
+# The search-refresh loader this module installed; any other loader, a wrapper of this one included, must pass the
+# source check. An attribute would not do: anyone can set it, and functools.wraps copies it.
+_installed=None
 
 
 def install():
@@ -69,6 +77,73 @@ def install():
     module.SQLiteVecIndex.delete_orphans=delete_orphans
 
 
+def install_search_refresh():
+    """Stop the search-refresh loader multiplying a note's observations by its relations, or raise Refused.
+
+    0.23.2, and upstream up to 1.1.0, joins both collections in one statement and buffers every row: a note with 735
+    observations and 1,463 relations is 1,075,305 wide rows, gigabytes in whichever process indexes it. The server
+    and the index repair call this too; installing twice changes nothing more."""
+    global _installed
+    import hashlib
+    import inspect
+    from importlib import metadata
+    try:found=metadata.version('basic-memory')
+    except metadata.PackageNotFoundError:raise Refused('basic_memory_missing') from None
+    if found!=REVIEWED_VERSION:raise Refused('basic_memory_version_not_reviewed')
+    try:
+        from sqlalchemy import text
+        from sqlalchemy.orm import selectinload
+        from sqlalchemy.orm.attributes import set_committed_value
+        from basic_memory.models import Entity
+        from basic_memory.repository import relation_repository as module
+    except ImportError:raise Refused('basic_memory_import_failed') from None
+    try:
+        original=module.RelationRepository.__dict__['load_search_refresh_for_generation']
+        if original is _installed:return
+        # getsource follows __wrapped__, so a functools.wraps wrapper would show the reviewed source as its own.
+        if inspect.unwrap(original) is not original:raise Refused('search_refresh_not_reviewed')
+        source=inspect.getsource(original);joined=module.joinedload
+        # The name is rebound for the whole module, so the reviewed loader must be its only user.
+        alone=inspect.getsource(module).count('joinedload')==source.count('joinedload')+1
+    except (AttributeError,KeyError,OSError,TypeError):raise Refused('search_refresh_not_reviewed') from None
+    if not alone or hashlib.sha256(source.encode()).hexdigest()!=REFRESH_SHA256:raise Refused('search_refresh_not_reviewed')
+    def observations_apart(attribute,*rest,**options):
+        # Observations come in a second SELECT; relations stay in the statement that fences the generation.
+        return (selectinload if attribute is Entity.observations else joined)(attribute,*rest,**options)
+    async def load_search_refresh_for_generation(self,session,*,entity_id,generation):
+        # The second SELECT must see the generation the first one fenced. The driver opens no transaction for a
+        # SELECT, so each would read its own snapshot; a savepoint opens one, and nests inside a caller's.
+        await session.execute(text('SAVEPOINT search_refresh_load'))
+        try:loaded=await original(self,session,entity_id=entity_id,generation=generation)
+        except BaseException:
+            # A caller that keeps this session must not go on reading the old snapshot. The failure is what it is told.
+            try:await session.execute(text('RELEASE search_refresh_load'))
+            except Exception:pass
+            raise
+        await session.execute(text('RELEASE search_refresh_load'))
+        if loaded is not None:
+            # The joined statement read observations through ix_observation_entity_id, so in id order; the second
+            # SELECT has no ORDER BY. The search writer keeps the first of two equal permalinks, so restore id order.
+            set_committed_value(loaded.entity,'observations',sorted(loaded.entity.observations,key=lambda row:row.id))
+        return loaded
+    load_search_refresh_for_generation.replaces=original
+    _installed=load_search_refresh_for_generation
+    module.joinedload=observations_apart
+    module.RelationRepository.load_search_refresh_for_generation=load_search_refresh_for_generation
+
+
+def guard_search_refresh():
+    """The server's form: install the patch, or say loudly that it is off and go on.
+
+    The patch is a memory guard, not a security control. A server that refused to start would stop every capture;
+    one that runs without the patch indexes as the pinned release does, and says so on standard error."""
+    try:install_search_refresh()
+    except Refused as error:
+        print('brain server: MEMORY GUARD OFF: search refresh patch refused: '+str(error),file=sys.stderr,flush=True)
+        return False
+    return True
+
+
 def released():
     """True once the launcher sends the start line. End of input means the launcher ended first."""
     import threading
@@ -90,7 +165,7 @@ def main():
         print('index worker: not_released',file=sys.stderr,flush=True)
         os._exit(UNRELEASED_EXIT)  # The reader thread may still hold stdin; interpreter shutdown must not wait on it.
     try:
-        install()
+        install();install_search_refresh()
         try:from basic_memory.cli.main import app
         except ImportError:raise Refused('basic_memory_import_failed') from None
     except Refused as error:

@@ -51,7 +51,7 @@ def prepare(portable,monkeypatch,*,previous_version='0.1.0',target_version='0.1.
     monkeypatch.setattr(support,'provision',provision)
     target_hashes={'app/brain_cli.py':hashlib.sha256((release/'app/brain_cli.py').read_bytes()).hexdigest()}
     capabilities=['sealed-client-refresh-v1','owned-service-control-v1']
-    if target_version in ('0.2.16','0.2.17'):
+    if target_version in ('0.2.16','0.2.17','0.2.18'):
         capabilities.append('held-deployment-v1')
         catalog=release/'predecessor-builds.json'
         catalog.write_text(json.dumps({'format':1,'repository':release_helper.REPOSITORY,'builds':[{
