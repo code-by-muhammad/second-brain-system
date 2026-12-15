@@ -6,7 +6,7 @@ The separately authorized wiki compiler intentionally sends its selected, screen
 
 ## Dependency remediation
 
-The locked profile upgrades filelock to 4.2.4, certifi to 2026.10.23, FastEmbed to 0.9.1 and Pillow to 13.0.0. The original audit reported affected versions of all four. See the [filelock releases](https://github.com/tox-dev/filelock/releases), [certifi release](https://github.com/certifi/python-certifi/releases/tag/2026.10.23) and [Pillow security fixes](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html). Model/vector parity and actual index qualification are separate from successful package resolution.
+The locked profile upgrades filelock to 4.3.0, certifi to 2026.10.23, FastEmbed to 0.9.1 and Pillow to 13.0.0. The original audit reported affected versions of all four. See the [filelock releases](https://github.com/tox-dev/filelock/releases), [certifi release](https://github.com/certifi/python-certifi/releases/tag/2026.10.23) and [Pillow security fixes](https://pillow.readthedocs.io/en/stable/releasenotes/13.0.0.html). Model/vector parity and actual index qualification are separate from successful package resolution.
 
 The transitive `opentelemetry-api` dependency is constrained to 1.45.2 for [GHSA-mf5v-w3w3-f6cg](https://github.com/advisories/GHSA-mf5v-w3w3-f6cg), a quadratic-time `traceparent` parsing denial of service published on 13 November 2026 against 1.45.1 and earlier. The resolver moved `opentelemetry-sdk` to 1.45.2 and `opentelemetry-instrumentation` and `opentelemetry-semantic-conventions` to 0.66b2 with it; no product module imports these packages and no other dependency version changed.
 

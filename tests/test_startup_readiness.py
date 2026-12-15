@@ -57,7 +57,8 @@ async def test_proxy_cancels_a_stalled_handshake_when_startup_deadline_expires(m
         await asyncio.wait_for(client.wait_ready(None,time.monotonic()+budget),timeout=2)
     assert len(attempts)==1 and cancelled==[True]
     timeout,init_timeout=attempts[0]
-    assert 0<timeout==init_timeout<=budget
+    # 1e-6 s absorbs float rounding of a monotonic clock difference (ulp < 1e-6 s below 2**32 s uptime); real overruns are >= 1 ms.
+    assert 0<timeout==init_timeout<=budget+1e-6
 
 
 def test_cold_start_passes_the_same_deadline_to_dispatch_and_ownership_checks(monkeypatch):
