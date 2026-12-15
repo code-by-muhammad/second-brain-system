@@ -293,7 +293,17 @@ jobs:
           setup() { sh bootstrap/setup.sh "$@"; }
           # The Mac prerequisite from the setup guide.
           if [ "$RUNNER_OS" = macOS ]; then
+            # On Intel, python@3.12 upgrades the image's linked openssl@3 to the now keg-only
+            # release, and relinking it hits the image's bin/openssl link to openssl@1.1.
+            # Unlinked first, the upgrade leaves openssl@3 keg-only as the formula intends.
+            if [ '${{ matrix.os }}' = macos-15-intel ] && brew list openssl@3 >/dev/null 2>&1; then
+              brew unlink openssl@3
+            fi
             brew list python@3.12 >/dev/null 2>&1 || brew install --skip-link python@3.12
+            # On Intel, prove that python@3.12 still loads ssl with openssl@3 unlinked.
+            if [ '${{ matrix.os }}' = macos-15-intel ]; then
+              "$(brew --prefix python@3.12)/bin/python3.12" -I -c 'import ssl, sqlite3'
+            fi
             export PATH="$(brew --prefix python@3.12)/bin:$PATH"
           fi
           # Hosted Ubuntu covers service-free setup. The container lane covers the user-space service.
