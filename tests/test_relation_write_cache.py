@@ -21,11 +21,16 @@ def _module():
 
 @pytest.fixture(autouse=True)
 def reviewed(monkeypatch):
-    """Every test starts from the reviewed writers, whatever an earlier test in this process installed."""
+    """Every test starts from the reviewed writers, whatever an earlier test in this process installed.
+
+    The worker's record of what it installed is set aside with them, so the class and that record agree again
+    afterwards: a later install that found a wrapper it did not record would refuse it."""
     module=_module();found={}
     for name in NAMES:
         current=module.RelationRepository.__dict__[name];found[name]=getattr(current,'replaces',current)
         monkeypatch.setattr(module.RelationRepository,name,found[name])
+    monkeypatch.setattr(worker,'_writes',{})
+    monkeypatch.setattr(worker,'_installed',worker._installed)
     return found
 
 
@@ -119,11 +124,11 @@ def test_installing_twice_changes_nothing_more(reviewed):
 
 
 def test_search_refresh_install_also_installs_the_writers(monkeypatch,reviewed):
-    # The loader patch is put back afterwards, so later tests find the class as they expect it.
-    module=_module()
-    monkeypatch.setattr(module.RelationRepository,'load_search_refresh_for_generation',
-                        module.RelationRepository.__dict__['load_search_refresh_for_generation'])
+    # Starts from the reviewed loader whatever an earlier test installed, and puts everything back afterwards.
+    module=_module();loader=module.RelationRepository.__dict__['load_search_refresh_for_generation']
+    monkeypatch.setattr(module.RelationRepository,'load_search_refresh_for_generation',getattr(loader,'replaces',loader))
     monkeypatch.setattr(module,'joinedload',module.joinedload)
+    monkeypatch.setattr(worker,'_installed',None)
     worker.install_search_refresh()
     assert all(_module().RelationRepository.__dict__[name].replaces is reviewed[name] for name in NAMES)
 
