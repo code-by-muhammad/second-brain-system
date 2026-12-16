@@ -111,7 +111,8 @@ def install_search_refresh():
         source=inspect.getsource(original);joined=module.joinedload
         # The name is rebound for the whole module, so the reviewed loader must be its only user.
         alone=inspect.getsource(module).count('joinedload')==source.count('joinedload')+1
-    except (AttributeError,KeyError,OSError,TypeError):raise Refused('search_refresh_not_reviewed') from None
+    # unwrap raises ValueError on a cycle of __wrapped__; it is refused like any other unreviewed loader.
+    except (AttributeError,KeyError,OSError,TypeError,ValueError):raise Refused('search_refresh_not_reviewed') from None
     if not alone or hashlib.sha256(source.encode()).hexdigest()!=REFRESH_SHA256:raise Refused('search_refresh_not_reviewed')
     def observations_apart(attribute,*rest,**options):
         # Observations come in a second SELECT; relations stay in the statement that fences the generation.
@@ -167,7 +168,7 @@ def install_relation_writes():
             # getsource follows __wrapped__, so a functools.wraps wrapper would show the reviewed source as its own.
             if inspect.unwrap(original) is not original:raise Refused('relation_writes_not_reviewed')
             source=inspect.getsource(original)
-        except (AttributeError,KeyError,OSError,TypeError):raise Refused('relation_writes_not_reviewed') from None
+        except (AttributeError,KeyError,OSError,TypeError,ValueError):raise Refused('relation_writes_not_reviewed') from None
         if hashlib.sha256(source.encode()).hexdigest()!=reviewed:raise Refused('relation_writes_not_reviewed')
         pending[name]=original
     def uncached(original):

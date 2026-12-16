@@ -160,3 +160,15 @@ def test_server_form_reports_refused_writers_and_does_not_stop(monkeypatch,capsy
     monkeypatch.setattr(module.RelationRepository,'apply_resolved_targets',changed)
     assert worker.guard_search_refresh() is False
     assert capsys.readouterr().err=='brain server: MEMORY GUARD OFF: search refresh patch refused: relation_writes_not_reviewed\n'
+
+
+@pytest.mark.parametrize('name',[*NAMES,'load_search_refresh_for_generation'])
+def test_server_form_refuses_a_cycle_of_wrappers_and_does_not_stop(monkeypatch,capsys,name):
+    # inspect.unwrap raises ValueError on a cycle; the server must log the refusal and go on, not fail to start.
+    module=_module()
+    async def looped(self,session,*args,**kwargs):return None
+    looped.__wrapped__=looped
+    monkeypatch.setattr(module.RelationRepository,name,looped)
+    assert worker.guard_search_refresh() is False
+    reason='search_refresh_not_reviewed' if name.startswith('load') else 'relation_writes_not_reviewed'
+    assert capsys.readouterr().err=='brain server: MEMORY GUARD OFF: search refresh patch refused: '+reason+'\n'

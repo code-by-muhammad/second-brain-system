@@ -167,7 +167,7 @@
     "app/brain_index.py": "a3160700bb3884998036cc16c13b9a6e242b1d22af898aac6009bf9799b60f9a",
     "app/brain_index_bootstrap.py": "93c8d1fe3341475d0c3945e99980c39a1dc5d312625b6fff2c860f10292b8844",
     "app/brain_index_reconcile.py": "152d69743dc0796a7976440fd1b9b663fb244458f11d0adbe26b969e9480539a",
-    "app/brain_index_worker.py": "8e6c596cd45e80ac714266c249f1aa73527216f7ef1cca49ea675cfe950b81f5",
+    "app/brain_index_worker.py": "ce4374f5578aead3f49559de3011b3589790700aa850b2bc3f9b03e3078f824f",
     "app/brain_linux_generation.py": "0aefcbac2d43dfb94359cb034783dab6a203343f30ae519e2fa344d949b57326",
     "app/brain_linux_identity.py": "9a1d506b72b18e7c6c918f799f20e758605884ff220b67280af6265b017e2437",
     "app/brain_linux_registration.py": "f713a72dedcb74b387fb17f9b412a76f6eaed1e6420c306447cc4e4ad1a3649e",
