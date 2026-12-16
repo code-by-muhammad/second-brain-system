@@ -16,13 +16,16 @@ REVIEWED_VERSION='0.23.2'
 REVIEWED_SHA256='e4200587c6af4991695b6334d29c63d4fe41bff242c85424b983a3a0d2b60056'
 # sha256 of inspect.getsource(RelationRepository.load_search_refresh_for_generation) in basic-memory 0.23.2.
 REFRESH_SHA256='a538b086d5b49c7ce1a337f6aa51559f5480a3d55d1410a4bf3edc6e115c6d4a'
+# sha256 of inspect.getsource of the two RelationRepository writers in basic-memory 0.23.2.
+WRITES_SHA256={'upsert_relation_generation':'ee714339f63c3abe834d3d5925952ffe51a2a797571c1653edce40c3d288501a',
+               'apply_resolved_targets':'594a19ffe406b3493e2e362ef106c1ce649e1058a575454108c099f40be0817b'}
 GUARD_EXIT=78
 UNRELEASED_EXIT=75
 RELEASE=b'start\n'
 RELEASE_SECONDS=30
 REASONS=('linked_worker_script','basic_memory_missing','basic_memory_version_not_reviewed','basic_memory_import_failed',
          'vector_cleanup_missing','vector_cleanup_unreadable','vector_cleanup_not_reviewed',
-         'search_refresh_not_reviewed')
+         'search_refresh_not_reviewed','relation_writes_not_reviewed')
 # Global, as in 0.23.2 and 0.24.0: a vector with no chunk row at all belongs to no project.
 ORPHANS=('DELETE FROM search_vector_embeddings WHERE rowid IN ('
          'SELECT rowid FROM search_vector_embeddings EXCEPT SELECT id FROM search_vector_chunks)')
@@ -44,6 +47,8 @@ class Refused(RuntimeError): pass
 # The search-refresh loader this module installed; any other loader, a wrapper of this one included, must pass the
 # source check. An attribute would not do: anyone can set it, and functools.wraps copies it.
 _installed=None
+# The relation writers this module installed, by name, checked by identity for the same reason.
+_writes={}
 
 
 def install():
@@ -97,6 +102,7 @@ def install_search_refresh():
         from basic_memory.models import Entity
         from basic_memory.repository import relation_repository as module
     except ImportError:raise Refused('basic_memory_import_failed') from None
+    install_relation_writes()
     try:
         original=module.RelationRepository.__dict__['load_search_refresh_for_generation']
         if original is _installed:return
@@ -130,6 +136,47 @@ def install_search_refresh():
     _installed=load_search_refresh_for_generation
     module.joinedload=observations_apart
     module.RelationRepository.load_search_refresh_for_generation=load_search_refresh_for_generation
+
+
+class _Uncached:
+    """The caller's session, except that each statement sent through execute() skips the compiled-statement cache."""
+    __slots__=('_session',)
+    def __init__(self,session):self._session=session
+    def __getattr__(self,name):return getattr(self._session,name)
+    async def execute(self,statement,params=None,*,execution_options=None,**rest):
+        options=dict(execution_options or {});options['compiled_cache']=None
+        return await self._session.execute(statement,params,execution_options=options,**rest)
+
+
+def install_relation_writes():
+    """Keep the two relation writers' statements out of SQLAlchemy's compiled-statement cache, or raise Refused.
+
+    Both build one statement per batch size, 1 to 250 relations, and the engine keeps every shape it compiles. A daily
+    note that grows through the day passes through many sizes: measured about 17 MiB a shape in the server, bounded
+    near 1.9 GiB only by the cache's entry count. Compiling these statements each time costs milliseconds a batch.
+    The caller checks the package version. Either both writers are replaced or neither is."""
+    import hashlib
+    import inspect
+    try:from basic_memory.repository import relation_repository as module
+    except ImportError:raise Refused('basic_memory_import_failed') from None
+    pending={}
+    for name,reviewed in WRITES_SHA256.items():
+        try:
+            original=module.RelationRepository.__dict__[name]
+            if original is _writes.get(name):continue
+            # getsource follows __wrapped__, so a functools.wraps wrapper would show the reviewed source as its own.
+            if inspect.unwrap(original) is not original:raise Refused('relation_writes_not_reviewed')
+            source=inspect.getsource(original)
+        except (AttributeError,KeyError,OSError,TypeError):raise Refused('relation_writes_not_reviewed') from None
+        if hashlib.sha256(source.encode()).hexdigest()!=reviewed:raise Refused('relation_writes_not_reviewed')
+        pending[name]=original
+    def uncached(original):
+        # Both writers take the session second and use only its execute, scalar, bind and add_all.
+        async def write(self,session,*args,**kwargs):return await original(self,_Uncached(session),*args,**kwargs)
+        write.__name__=write.__qualname__=original.__name__;write.replaces=original
+        return write
+    for name,original in pending.items():
+        _writes[name]=uncached(original);setattr(module.RelationRepository,name,_writes[name])
 
 
 def guard_search_refresh():
