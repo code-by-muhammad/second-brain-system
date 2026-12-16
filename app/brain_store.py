@@ -13,9 +13,10 @@ import brain_settings as cfg
 
 ROOT, VAULT, STATE = cfg.ROOT, cfg.VAULT, cfg.STATE
 STATE.mkdir(parents=True, exist_ok=True)
-# A maintenance pass holds writer.lock for its whole local scan, measured at 60 to 113 seconds;
-# a capture that gives up sooner is lost, because nothing is kept until the lock is held.
-WRITE_WAIT = 180
+# A maintenance pass holds writer.lock for its whole local scan, measured at 56 to 89 seconds on 16 Dec 2026;
+# a capture that gives up sooner is lost, because nothing is kept until the lock is held. The wait stays under
+# the 120 second tool deadline install.py gives Codex: a caller that gave up must not find its note saved later.
+WRITE_WAIT = 100
 TZ = ZoneInfo(cfg.DEVICE.get('timezone', 'Asia/Karachi'))
 SECRET = re.compile(r'(?i)(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{15,})|(?:api[_ -]?key|password|access[_ -]?token|secret)\s*[:=]\s*["\x27]?[A-Za-z0-9_+/=-]{16,})')
 
