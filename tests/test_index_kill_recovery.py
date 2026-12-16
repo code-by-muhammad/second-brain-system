@@ -1,6 +1,6 @@
 """A real index run ended at each stage of one note's update, then the worker's full pass. All data is synthetic.
 
-The memory limit can end an indexing process anywhere, so what a kill leaves behind has to be recoverable. 0.23.2
+An indexing process can be ended anywhere, so what a kill leaves behind has to be recoverable. 0.23.2
 deletes a note's old search rows and writes its new ones in two transactions, before it commits the note. A kill between
 them leaves the note out of search until a later pass indexes it again; the full pass always does."""
 import json

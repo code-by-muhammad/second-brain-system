@@ -802,6 +802,8 @@ def memory_guard():
     """What brain_health reports: whether this process carries the search-refresh patch and a memory limit."""
     module=sys.modules.get('basic_memory.repository.relation_repository')
     loader=getattr(getattr(module,'RelationRepository',None),'load_search_refresh_for_generation',None)
+    # On only when the class holds the loader the worker module installed; an attribute anyone can set proves nothing.
+    installed=getattr(sys.modules.get('brain_index_worker'),'_installed',None)
     limit=_supervisor_limit() if os.name=='nt' else 'not available on this platform'
-    return {'search_refresh_patch':'on' if getattr(loader,'replaces',None) is not None else 'off',
+    return {'search_refresh_patch':'on' if loader is not None and loader is installed else 'off',
             'process_limit_bytes':'off' if limit is None else limit}

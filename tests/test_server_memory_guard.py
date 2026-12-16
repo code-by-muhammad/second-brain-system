@@ -184,3 +184,19 @@ def test_supervisor_starts_when_the_memory_guard_warning_cannot_be_logged(brain,
         assert log.read_text(encoding='utf-8')==line+'\n' and capsys.readouterr().err==''
     else:
         assert capsys.readouterr().err=='brain supervisor: '+line+'\n'
+
+
+def test_memory_guard_reports_the_patch_only_when_the_installed_loader_is_in_place(monkeypatch):
+    import brain_index_worker as worker
+    from sqlalchemy.orm import joinedload
+    from basic_memory.repository import relation_repository as module
+    current=module.RelationRepository.__dict__['load_search_refresh_for_generation']
+    monkeypatch.setattr(module.RelationRepository,'load_search_refresh_for_generation',getattr(current,'replaces',current))
+    monkeypatch.setattr(module,'joinedload',joinedload)
+    assert processes.memory_guard()['search_refresh_patch']=='off'
+    worker.install_search_refresh()
+    assert processes.memory_guard()['search_refresh_patch']=='on'
+    async def foreign(self,session,*,entity_id,generation):return None
+    foreign.replaces=current
+    monkeypatch.setattr(module.RelationRepository,'load_search_refresh_for_generation',foreign)
+    assert processes.memory_guard()['search_refresh_patch']=='off'

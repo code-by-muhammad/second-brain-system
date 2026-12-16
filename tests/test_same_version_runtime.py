@@ -56,26 +56,26 @@ def test_check_requires_the_stable_launcher_on_posix(tmp_path):
 
 
 def test_same_name_app_drift_refuses_upgrade(portable, monkeypatch):
-    h=prepare(portable, monkeypatch, previous_version='0.2.14', target_version='0.2.16')
+    h=prepare(portable, monkeypatch, previous_version='0.2.14', target_version='0.2.18')
     target=next((h.root/'app').glob('*.py'))
     drift=target.read_bytes()+b'\n# unsupported build\n'
     target.write_bytes(drift)
     with pytest.raises(ValueError,match='every verified predecessor'):
-        h.updater.perform(h.root,'v0.2.16')
+        h.updater.perform(h.root,'v0.2.18')
     assert target.read_bytes()==drift
     assert not any(row.get('action')=='hold' or row['kind']=='provision' for row in h.events)
 
 
 def test_an_extra_app_file_still_refuses_the_snapshot(portable, monkeypatch):
-    h=prepare(portable, monkeypatch, previous_version='0.2.14', target_version='0.2.16')
+    h=prepare(portable, monkeypatch, previous_version='0.2.14', target_version='0.2.18')
     (h.root/'app'/'extra_payload.py').write_text('x\n',encoding='utf-8')
     with pytest.raises(ValueError,match='every verified predecessor'):
-        h.updater.perform(h.root,'v0.2.16')
+        h.updater.perform(h.root,'v0.2.18')
 
 
 @pytest.mark.parametrize('rollback',[False,True])
 def test_catalog_is_independent_of_retained_checkout(portable,monkeypatch,rollback):
-    h=prepare(portable,monkeypatch,previous_version='0.2.14',target_version='0.2.16')
+    h=prepare(portable,monkeypatch,previous_version='0.2.14',target_version='0.2.18')
     verify=h.updater.verify
     def dirty(path,**options):
         if path==Path(h.device['release_root']):
@@ -86,12 +86,12 @@ def test_catalog_is_independent_of_retained_checkout(portable,monkeypatch,rollba
     if rollback:
         h.fail_health=True
         with pytest.raises(RuntimeError,match='previous runtime health verified'):
-            h.updater.perform(h.root,'v0.2.16')
+            h.updater.perform(h.root,'v0.2.18')
         result=json.loads((h.root/'state/upgrade-status.json').read_bytes())
         assert {p.name:p.read_bytes() for p in (h.root/'app').glob('*.py')}==before
         assert json.loads((h.root/'device.json').read_bytes())['python']==h.device['python']
     else:
-        result=h.updater.perform(h.root,'v0.2.16')
+        result=h.updater.perform(h.root,'v0.2.18')
     sealed=json.loads((Path(result['snapshot'])/'snapshot.json').read_bytes())
     assert sealed['predecessor']['source']=='candidate catalog'
 
