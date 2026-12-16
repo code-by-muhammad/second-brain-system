@@ -38,18 +38,46 @@ def brain(tmp_path, monkeypatch):
     return vault, state
 
 
-class Holder:
-    def __init__(self, state):
-        self.ready, self.release = state/'holder-ready', state/'holder-release'
-        self.process = subprocess.Popen([sys.executable, '-c', HOLDER, str(state/'writer.lock'), str(self.ready), str(self.release)])
-        deadline = time.monotonic()+30
-        while not self.ready.exists():
-            assert self.process.poll() is None and time.monotonic() < deadline, 'lock holder did not start'
-            time.sleep(0.02)
+@pytest.fixture
+def held(brain):
+    """Another process holds writer.lock until let_go(); it is let go and reaped whatever the test does."""
+    state = brain[1]
+    ready, release = state/'holder-ready', state/'holder-release'
+    process = subprocess.Popen([sys.executable, '-c', HOLDER, str(state/'writer.lock'), str(ready), str(release)])
 
-    def let_go(self):
-        self.release.write_text('go')
-        assert self.process.wait(30) == 0
+    def let_go():
+        release.write_text('go')
+        assert process.wait(30) == 0
+    try:
+        deadline = time.monotonic()+30
+        while not ready.exists():
+            assert process.poll() is None and time.monotonic() < deadline, 'lock holder did not start'
+            time.sleep(0.02)
+        yield let_go
+    finally:
+        release.write_text('go')
+        try:process.wait(30)
+        except subprocess.TimeoutExpired:process.kill();process.wait()
+
+
+@pytest.fixture
+def waiting(monkeypatch):
+    """Runs a write in a thread and returns once that write is waiting on writer.lock, with how long it may wait."""
+    started, waits = threading.Event(), []
+
+    class Watched(store.FileLock):
+        def acquire(self, timeout=None, *args, **kwargs):
+            waits.append(self.timeout if timeout is None else timeout); started.set()
+            return super().acquire(timeout, *args, **kwargs)
+    monkeypatch.setattr(store, 'FileLock', Watched)
+
+    def run(write):
+        result = {}
+        writer = threading.Thread(target=lambda: result.update(write()), daemon=True)
+        writer.start()
+        assert started.wait(30), 'the write never reached the lock'
+        return writer, result, waits
+    return run
 
 
 def capture():
@@ -66,50 +94,39 @@ def test_the_wait_outlasts_a_measured_maintenance_pass_and_ends_before_the_codex
     assert 89 < store.WRITE_WAIT < 120
 
 
-def test_capture_waits_for_another_process_to_release_the_lock_and_saves_once(brain):
-    vault, state = brain
-    holder = Holder(state)
-    result = {}
-    writer = threading.Thread(target=lambda: result.update(capture()))
-    writer.start()
-    try:
-        writer.join(1)
-        assert writer.is_alive() and captures(vault) == []  # Still waiting while the lock is held.
-    finally:
-        holder.let_go()
+def test_capture_waits_for_another_process_to_release_the_lock_and_saves_once(brain, held, waiting):
+    vault = brain[0]
+    writer, result, waits = waiting(capture)
+    assert waits == [store.WRITE_WAIT]
+    writer.join(1)
+    assert writer.is_alive() and captures(vault) == []  # Waiting at the lock, nothing written.
+    held()
     writer.join(30)
     assert result['status'] == 'saved'
     assert captures(vault) == [vault/result['path']]
 
 
-def test_capture_that_gives_up_writes_nothing_and_the_same_event_saves_later(brain, monkeypatch):
-    vault, state = brain
+def test_capture_that_gives_up_writes_nothing_and_the_same_event_saves_later(brain, held, monkeypatch):
+    vault = brain[0]
     monkeypatch.setattr(store, 'WRITE_WAIT', 0.5)
-    holder = Holder(state)
-    try:
-        with pytest.raises(Timeout):
-            capture()
-        assert captures(vault) == []
-    finally:
-        holder.let_go()
+    with pytest.raises(Timeout):
+        capture()
+    assert captures(vault) == []
+    held()
     assert capture()['status'] == 'saved'
     assert capture()['status'] == 'duplicate'
     assert len(captures(vault)) == 1
 
 
-def test_derived_page_update_also_waits_for_the_lock(brain):
-    vault, state = brain
+def test_derived_page_update_also_waits_for_the_lock(brain, held, waiting):
+    vault = brain[0]
     evidence = vault/'01-Projects/Synthetic.md'
     evidence.parent.mkdir(); evidence.write_text('Explicit synthetic evidence.\n', encoding='utf-8')
-    holder = Holder(state)
-    result = {}
-    writer = threading.Thread(target=lambda: result.update(store.update_current(
-        '02-Areas/AI-Memory/Projects/Synthetic.md', 'Synthetic', 'Synthetic derived summary.', ['01-Projects/Synthetic.md'])))
-    writer.start()
-    try:
-        writer.join(1)
-        assert writer.is_alive()
-    finally:
-        holder.let_go()
+    writer, result, waits = waiting(lambda: store.update_current(
+        '02-Areas/AI-Memory/Projects/Synthetic.md', 'Synthetic', 'Synthetic derived summary.', ['01-Projects/Synthetic.md']))
+    assert waits == [store.WRITE_WAIT]
+    writer.join(1)
+    assert writer.is_alive()
+    held()
     writer.join(30)
     assert result['status'] == 'saved'

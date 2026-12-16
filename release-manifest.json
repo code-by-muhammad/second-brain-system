@@ -151,7 +151,7 @@
     "tests/test_bootstrap_remediation.py": "1e0dac420f84b5c1362c72322d83f411231d46386b97ac230d8e528a10c6925f",
     "tests/test_candidate_platform_contract.py": "3c69eb9b60418553cfcfc196d95528da18a7ddffeb058cd09e467fc9d1cf4d58",
     "tests/test_capture_source_app_contract.py": "023e20cd84d25cdc23493962d7492acb99abfde2b44dea164bcfa243398463c4",
-    "tests/test_capture_writer_lock_wait.py": "b21cfc32a4c4ae1019b589769f8c41ef0a44771eb2991d9712c42a903bd27f09",
+    "tests/test_capture_writer_lock_wait.py": "92c1ab73f5cc19a0802c9b9ab2608d276ee515e3b09cbf869fe556d1e8937f59",
     "tests/test_catalog_revisions.py": "809f5e3373fe6fccad705a9d2fdf89eaf1d32cc667146b58e0a77644972e2962",
     "tests/test_ci_plan.py": "55e015ef038be54cebdec1cef6ac213577cac129a741b30ba9643eab873a8dbd",
     "tests/test_cleanup.py": "76f2d6c19eddcaf32d35d08cae93697f1908cd6793f3c9c8e453aa0409acf84a",
