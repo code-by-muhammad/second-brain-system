@@ -13,6 +13,9 @@ import brain_settings as cfg
 
 ROOT, VAULT, STATE = cfg.ROOT, cfg.VAULT, cfg.STATE
 STATE.mkdir(parents=True, exist_ok=True)
+# A maintenance pass holds writer.lock for its whole local scan, measured at 60 to 113 seconds;
+# a capture that gives up sooner is lost, because nothing is kept until the lock is held.
+WRITE_WAIT = 180
 TZ = ZoneInfo(cfg.DEVICE.get('timezone', 'Asia/Karachi'))
 SECRET = re.compile(r'(?i)(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{15,})|(?:api[_ -]?key|password|access[_ -]?token|secret)\s*[:=]\s*["\x27]?[A-Za-z0-9_+/=-]{16,})')
 
@@ -239,7 +242,7 @@ def capture(event_id:str,title:str,outcome:str,source_app:str,source_reference:s
     key=digest(event_id.encode())[:24]
     p=safe_path(f'00-Inbox/AI-Captures/{key}.md')
     _check_note_size(p)
-    with FileLock(str(STATE/'writer.lock'),timeout=20):
+    with FileLock(str(STATE/'writer.lock'),timeout=WRITE_WAIT):
         cfg.write_admission()
         if p.exists():
             existing=_note_bytes(p)
@@ -275,7 +278,7 @@ def update_current(path:str,title:str,content:str,source_paths:list[str],expecte
         if src==rel or not source.is_file() or (p.exists() and source.samefile(p)): raise ValueError('A distinct existing source is required.')
         _check_note_size(source)
     _check_note_size(p)
-    with FileLock(str(STATE/'writer.lock'),timeout=20):
+    with FileLock(str(STATE/'writer.lock'),timeout=WRITE_WAIT):
         cfg.write_admission()
         if p.exists() and expected_sha256 is None: raise ValueError('Read current SHA256 before updating an existing page.')
         now=stamp()
