@@ -6,6 +6,7 @@ import brain_process as processes
 import brain_service as service
 
 INDEX_RECONCILE_SECONDS=900
+SERVER_SETTLED_SECONDS=900
 
 
 def _bootstrap_admitted():
@@ -75,6 +76,23 @@ def _maintenance_due(owned):
     return time.monotonic()-owned.get('_maintenance_finished',0)>900
 
 
+def _server_ended(owned,code):
+    """Hold back a server that keeps ending early: no wait after the first time, then 40 s, 80 s, up to 15 minutes.
+
+    One that reaches its memory limit on the same note again would otherwise be started every cycle."""
+    # Its life is counted to the last cycle that saw it running, not to the cycle that found it ended: the exit
+    # itself is not timed. A server counts as settled only when a cycle saw it running fifteen minutes after its start.
+    now=time.monotonic();started=owned.get('_server_started',now);lived=owned.get('_server_alive',started)-started
+    owned['_server_failures']=failures=1 if lived>=SERVER_SETTLED_SECONDS else owned.get('_server_failures',0)+1
+    wait=0 if failures==1 else min(SERVER_SETTLED_SECONDS,20*2**(failures-1))
+    owned['_server_not_before']=now+wait
+    # Only a note: a log that cannot be written must not end the supervisor, which would end every child with it.
+    try:
+        with (cfg.ROOT/'logs/service-supervisor.log').open('a',encoding='utf-8') as log:
+            log.write('server ended with exit code %s after %d s; next start in %d s\n'%(code,lived,wait))
+    except OSError:pass
+
+
 def _publish_owned(owned):
     # Publish only this process's live handles, never adopt cached registry PIDs.
     import os
@@ -106,17 +124,21 @@ def main(owned=None):
                         # Reap a server that was killed before asking who owns the port.
                         # Otherwise a zombie still holds the socket and the next check
                         # reports several listeners and never starts a replacement.
+                        if child is not None and child.poll() is None:owned['_server_alive']=time.monotonic()
                         if child is not None and child.poll() is not None:
+                            code=child.poll()
                             owned.pop('server', None)
                             child = None
+                            # Recorded before the registry is written: a failed write must not lose the wait.
+                            _server_ended(owned,code)
                             _publish_owned(owned)
                         identity=processes.listener_identity()
                         listening=identity is not None
-                        if not listening and child is None:
+                        if not listening and child is None and time.monotonic()>=owned.get('_server_not_before',0):
                             with (cfg.ROOT/'logs/service-server.log').open('ab') as log:
                                 child=subprocess.Popen([str(cfg.PYTHON),str(cfg.ROOT/'app/brain_server.py')],stdin=subprocess.DEVNULL,stdout=log,stderr=log,env=cfg.environment(),**cfg.child_options())
                                 _enrol_child('server',child)
-                                owned['server']=child
+                                owned['server']=child;owned['_server_started']=owned['_server_alive']=time.monotonic()
                                 _publish_owned(owned)
                         # A finished maintenance pass is recorded first, so the repair that waited for it can start
                         # in this same cycle.
@@ -178,6 +200,16 @@ if __name__=='__main__':
         entry_environment(__import__('os').environ.keys())
     processes.validate_environment(entrypoint=True)
     processes.enter_supervisor_job()
+    if __import__('os').name=='nt' and processes.process_memory_limit() is None:
+        warning='MEMORY GUARD OFF: the process memory limit could not be applied; the service runs without it'
+        # Only a warning, and nothing here stops the start. A log that cannot be written sends it to standard error,
+        # which the registered task (pythonw) does not have; brain_health reports the limit as off either way.
+        try:
+            (cfg.ROOT/'logs').mkdir(parents=True,exist_ok=True)
+            with (cfg.ROOT/'logs/service-supervisor.log').open('a',encoding='utf-8') as log:log.write(warning+'\n')
+        except OSError:
+            try:print('brain supervisor: '+warning,file=__import__('sys').stderr,flush=True)
+            except (OSError,ValueError):pass
     owned={}
     while True:
         try: main(owned)
