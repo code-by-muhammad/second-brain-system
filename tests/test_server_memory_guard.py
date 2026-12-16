@@ -80,6 +80,22 @@ def test_server_that_keeps_ending_is_started_less_and_less_often(brain,monkeypat
     assert owned['_server_failures']==1 and owned['_server_not_before']==clock[0]
 
 
+def test_a_supervisor_log_that_cannot_be_written_still_holds_the_server_back(brain,monkeypatch):
+    log=cfg.ROOT/'logs/service-supervisor.log'
+    log.parent.mkdir(parents=True,exist_ok=True);log.mkdir()  # A folder where the log should be: every open fails.
+    monkeypatch.setattr(supervisor.time,'monotonic',lambda:1000)
+    owned={'_server_started':990,'_server_alive':995,'_server_failures':2}
+    supervisor._server_ended(owned,1)
+    assert owned['_server_failures']==3 and owned['_server_not_before']==1080
+
+
+def test_memory_guard_reports_a_limit_read_earlier_without_reading_the_job_again(monkeypatch):
+    def read():raise AssertionError('the job was read again')
+    monkeypatch.setattr(processes,'_supervisor_limit',read)
+    assert processes.memory_guard(LIMIT)['process_limit_bytes']==LIMIT
+    assert processes.memory_guard('off')['process_limit_bytes']=='off'
+
+
 @pytest.mark.skipif(sys.platform!='win32',reason='Windows Job Object limit.')
 @pytest.mark.parametrize('refused,outcome',[((0x2100,),'contained without the limit'),((0x2100,0x2000),'refused')])
 def test_supervisor_runs_without_the_limit_but_never_without_containment(monkeypatch,refused,outcome):

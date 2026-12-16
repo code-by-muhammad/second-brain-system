@@ -86,8 +86,11 @@ def _server_ended(owned,code):
     owned['_server_failures']=failures=1 if lived>=SERVER_SETTLED_SECONDS else owned.get('_server_failures',0)+1
     wait=0 if failures==1 else min(SERVER_SETTLED_SECONDS,20*2**(failures-1))
     owned['_server_not_before']=now+wait
-    with (cfg.ROOT/'logs/service-supervisor.log').open('a',encoding='utf-8') as log:
-        log.write('server ended with exit code %s after %d s; next start in %d s\n'%(code,lived,wait))
+    # Only a note: a log that cannot be written must not end the supervisor, which would end every child with it.
+    try:
+        with (cfg.ROOT/'logs/service-supervisor.log').open('a',encoding='utf-8') as log:
+            log.write('server ended with exit code %s after %d s; next start in %d s\n'%(code,lived,wait))
+    except OSError:pass
 
 
 def _publish_owned(owned):
@@ -199,7 +202,8 @@ if __name__=='__main__':
     processes.enter_supervisor_job()
     if __import__('os').name=='nt' and processes.process_memory_limit() is None:
         warning='MEMORY GUARD OFF: the process memory limit could not be applied; the service runs without it'
-        # Only a warning: a log that cannot be written sends it to standard error, and nothing here stops the start.
+        # Only a warning, and nothing here stops the start. A log that cannot be written sends it to standard error,
+        # which the registered task (pythonw) does not have; brain_health reports the limit as off either way.
         try:
             (cfg.ROOT/'logs').mkdir(parents=True,exist_ok=True)
             with (cfg.ROOT/'logs/service-supervisor.log').open('a',encoding='utf-8') as log:log.write(warning+'\n')
