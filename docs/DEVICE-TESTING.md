@@ -1,10 +1,10 @@
 # Verification and device acceptance
 
-Revision 21 November 2026. v0.2.18 declares Windows x64, Mac ARM64/Intel and Linux x64 source support. Check each exact candidate commit, tree and release-manifest digest against its current qualification receipts. Owner installation and reboot require separate acceptance.
+Revision 21 November 2026. v0.2.19 declares Windows x64, Mac ARM64/Intel and Linux x64 source support. Check each exact candidate commit, tree and release-manifest digest against its current qualification receipts. Owner installation and reboot require separate acceptance.
 
 The v0.2.2 qualification records its legacy v0.1.7 and controlled v0.1.8 forward, automatic rollback and explicit recovery paths. Its 15 scoped outcomes and their corrective receipts remain historical evidence for v0.2.2. Keep later candidate results with their own source identity. [Earlier maintenance release scope](RELEASE-v0.2.5.md)
 
-Any forward path requires no active service transaction. A v0.1.8 hold cannot be migrated to v0.2.18: recovery is bound to its original checkout, and a failed old-controller stop needs a separately reviewed recovery path. Preserve the hold; do not change snapshot identity to make a test pass. After rollback, routine service commands use the restored old controller; a later upgrade attempt must use the verified new updater.
+Any forward path requires no active service transaction. A v0.1.8 hold cannot be migrated to v0.2.19: recovery is bound to its original checkout, and a failed old-controller stop needs a separately reviewed recovery path. Preserve the hold; do not change snapshot identity to make a test pass. After rollback, routine service commands use the restored old controller; a later upgrade attempt must use the verified new updater.
 
 ## Automated regression boundary
 
@@ -24,7 +24,7 @@ CI uploads only its source identity, synthetic JUnit, exported runtime requireme
 
 Local fixtures scrub ambient proxy/certificate/auth overrides before imports and use private model/config homes. Python subprocess and asyncio routes refuse external inference and shell wrappers except an exact sandbox junction fixture; the wiki model boundary is refused unless explicitly mocked. Python socket connections/DNS are limited to loopback, and known real-owner credential/config paths are refused in child arguments/environment. This is not an OS network or filesystem sandbox: native extensions/children require their own isolation controls. Actual synthetic MCP/proxy controls disable environment and registry proxy routing. The synthetic Windows MCP server uses a private Job and verified cleanup; this transport test and mocked listener controls do not establish production native service ownership. POSIX two-peer rename cases remain skipped on Windows and are a retained qualification gap.
 
-The audit gate reconciles the exact locked runtime graph for the selected host. It retains raw findings and would separately apply only an exact, source-bound and time-limited exception recorded in [the security profile](../SECURITY.md); v0.2.18 records none. Missing/unscanned packages, other advisories, protected source changes and expiry fail the gate. LiteLLM exclusion, provider/reranker refusal, static-token routing, native lock contention and the patched embedding/model behavior need their own tests; package resolution is insufficient.
+The audit gate reconciles the exact locked runtime graph for the selected host. It retains raw findings and would separately apply only an exact, source-bound and time-limited exception recorded in [the security profile](../SECURITY.md); v0.2.19 records none. Missing/unscanned packages, other advisories, protected source changes and expiry fail the gate. LiteLLM exclusion, provider/reranker refusal, static-token routing, native lock contention and the patched embedding/model behavior need their own tests; package resolution is insufficient.
 
 ## Native Windows fixture proof
 

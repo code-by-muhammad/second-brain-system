@@ -184,7 +184,7 @@ def inject_post_health_failure(target, root, previous_python):
 
     def reject(python, selected_root, version, *args, **kwargs):
         health = original(python, selected_root, version, *args, **kwargs)
-        if version == '0.2.18':
+        if version == '0.2.19':
             tx = json.loads((root / 'state/service-transaction.json').read_bytes())
             assert tx['stage'] == 'started' and health['status'] == 'running'
             observed.append(version)
@@ -194,7 +194,7 @@ def inject_post_health_failure(target, root, previous_python):
     update.wait_health = reject
     argv = sys.argv
     try:
-        sys.argv = [str(path), '--root', str(root), '--version', 'v0.2.18', '--clients',
+        sys.argv = [str(path), '--root', str(root), '--version', 'v0.2.19', '--clients',
                     'claude-code,codex', '--skip-desktop-refresh']
         try:
             update.main()
@@ -204,7 +204,7 @@ def inject_post_health_failure(target, root, previous_python):
             raise AssertionError('The injected acceptance error did not reach the held updater.')
     finally:
         sys.argv = argv
-    assert observed == ['0.2.18']
+    assert observed == ['0.2.19']
     status = json.loads((root / 'state/upgrade-status.json').read_bytes())
     assert status['status'] == 'update failed; previous runtime verified'
     assert not (root / 'state/service-transaction.json').exists()
@@ -270,7 +270,7 @@ def headless_repair(python, root):
     finally:
         os.close(fd)
     run(python, '-B', root / 'app/brain_linux_user_service.py', 'boot', timeout=90)
-    auth_ready(cli_for(python, root), '0.2.18')
+    auth_ready(cli_for(python, root), '0.2.19')
     after = json.loads(record.read_bytes())['keeper']
     assert (after['pid'], after['start_ticks']) != (before['pid'], before['start_ticks'])
 
@@ -294,9 +294,9 @@ def main():
     assert home == Path(pwd.getpwuid(os.geteuid()).pw_dir) == Path('/home/sb fixture')
     assert Path('/proc/1/comm').read_text().strip() != 'systemd'
     root, vault = home / 'runtime', home / 'synthetic notes'
-    old, target = (root / 'releases' / version for version in ('v0.2.15', 'v0.2.18'))
+    old, target = (root / 'releases' / version for version in ('v0.2.15', 'v0.2.19'))
     checkout(source, old, PREDECESSOR, 'v0.2.15')
-    checkout(source, target, args.commit, 'v0.2.18')
+    checkout(source, target, args.commit, 'v0.2.19')
     assert sha(old / 'release-manifest.json') == PREDECESSOR_MANIFEST
     run('uv', 'sync', '--locked', '--no-dev', '--project', old, '--python', sys.executable)
     previous_python = old / '.venv/bin/python'
@@ -361,9 +361,9 @@ inject(target, root, Path(sys.executable))
         verify_codex(report)
         candidate_python = target / '.venv/bin/python'
         call = cli_for(candidate_python, root)
-        auth_ready(call, '0.2.18')
+        auth_ready(call, '0.2.19')
         verify_explicit_retry(call, vault)
-        cold_stdio(candidate_python, root, home, '0.2.18')
+        cold_stdio(candidate_python, root, home, '0.2.19')
         headless_repair(candidate_python, root)
         acceptance = run(sys.executable, '-I', '-B', target / 'setup_device.py', '--root', root,
                          '--check', '--selftest', '--clients', 'claude-code,codex')
