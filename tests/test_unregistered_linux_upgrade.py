@@ -32,7 +32,7 @@ def test_predicate_rejects_every_other_platform_and_a_stopped_service(portable,m
 
 @pytest.fixture
 def unregistered(portable,monkeypatch):
-    h=prepare(portable,monkeypatch,previous_version='0.2.15',target_version='0.2.18')
+    h=prepare(portable,monkeypatch,previous_version='0.2.15',target_version='0.2.19')
     h.running=False
     (h.root/'state/install-transaction.json').write_text('{"stage":"complete"}')
     original=h.updater.controller
@@ -51,11 +51,11 @@ def unregistered(portable,monkeypatch):
 @pytest.mark.parametrize('no_service',[False,True])
 def test_unregistered_update_is_held_and_uses_common_finish(unregistered,no_service):
     h=unregistered;before=(h.root/'device.json').read_bytes()
-    result=h.updater.perform(h.root,'v0.2.18',no_service=no_service,clients=[])
+    result=h.updater.perform(h.root,'v0.2.19',no_service=no_service,clients=[])
     assert result['status']=='updated' and result['first_user_service'] is not no_service
     assert result['service_policy']==('absent' if no_service else 'first')
     assert result['client_overwrites_after_health']==[]
-    assert json.loads((h.root/'device.json').read_text())['version']=='0.2.18'
+    assert json.loads((h.root/'device.json').read_text())['version']=='0.2.19'
     actions=['inspect','hold','stop','check-stopped','finish'] if no_service else [
         'inspect','plan-registration','hold','stop','check-stopped','install','start','finish']
     assert [row['action'] for row in h.events if row['kind']=='controller']==actions
@@ -66,10 +66,10 @@ def test_unregistered_update_is_held_and_uses_common_finish(unregistered,no_serv
 
 
 def test_registered_no_service_refuses_before_provision(portable,monkeypatch):
-    h=prepare(portable,monkeypatch,previous_version='0.2.15',target_version='0.2.18')
+    h=prepare(portable,monkeypatch,previous_version='0.2.15',target_version='0.2.19')
     before=(h.root/'device.json').read_bytes()
     with pytest.raises(ValueError,match='verified unregistered'):
-        h.updater.perform(h.root,'v0.2.18',no_service=True)
+        h.updater.perform(h.root,'v0.2.19',no_service=True)
     assert all(row['kind']!='provision' and row.get('action')!='hold' for row in h.events)
     assert (h.root/'device.json').read_bytes()==before
 
@@ -84,7 +84,7 @@ def test_stopped_registered_and_absent_systemd_refuse_before_provision(unregiste
         return {**_unregistered(),'task_enabled':enabled,'native':native}
     monkeypatch.setattr(h.updater,'controller',controller)
     with pytest.raises(ValueError,match='absent or explicitly stopped'):
-        h.updater.perform(h.root,'v0.2.18')
+        h.updater.perform(h.root,'v0.2.19')
     assert not h.events
     assert (h.root/'device.json').read_bytes()==before
 
@@ -104,7 +104,7 @@ def test_interrupted_app_rename_restores_original_binding_and_launcher(unregiste
         return replace(source,target,*args,**kwargs)
     monkeypatch.setattr(h.install.os,'replace',interrupted)
     with pytest.raises(RuntimeError,match='service absence verified'):
-        h.updater.perform(h.root,'v0.2.18',no_service=True)
+        h.updater.perform(h.root,'v0.2.19',no_service=True)
     assert (h.root/'device.json').read_bytes()==before
     assert {p.name:p.read_bytes() for p in app.iterdir()}==original
     assert launcher.read_bytes()==b'previous launcher\n' and launcher.stat().st_mode&0o777==0o751
@@ -116,7 +116,7 @@ def test_first_registration_health_failure_withdraws_before_restoring(unregister
     before=(h.root/'device.json').read_bytes()
     launcher=h.root/'bin/second-brain-mcp';launcher.unlink()
     with pytest.raises(RuntimeError,match='service absence verified'):
-        h.updater.perform(h.root,'v0.2.18')
+        h.updater.perform(h.root,'v0.2.19')
     assert (h.root/'device.json').read_bytes()==before and not launcher.exists() and not h.running
     assert [row['action'] for row in h.events if row['kind']=='controller']==[
         'inspect','plan-registration','hold','stop','check-stopped','install','start',
@@ -170,7 +170,7 @@ def test_held_upgrade_preserves_conflicting_launcher_and_exact_recovery_uuid(unr
         return result
     monkeypatch.setattr(h.updater,'controller',controller)
     with pytest.raises(RuntimeError,match='recovery is incomplete'):
-        h.updater.perform(h.root,'v0.2.18')
+        h.updater.perform(h.root,'v0.2.19')
     receipt=json.loads((h.root/'state/upgrade-status.json').read_bytes())
     active=json.loads((h.root/'state/service-transaction.json').read_bytes())
     assert receipt['hold_id']==active['hold_id']
@@ -184,14 +184,14 @@ def test_plain_wizard_forwards_no_service_and_exact_selection(unregistered,monke
 
     h=unregistered
     monkeypatch.setattr(setup_device,'REPO',h.release)
-    namespace={'verify':lambda path:{'version':'0.2.18','sha256':{}}}
+    namespace={'verify':lambda path:{'version':'0.2.19','sha256':{}}}
     monkeypatch.setattr(setup_device.runpy,'run_path',lambda path:namespace)
     monkeypatch.setattr(setup_device,'pending_install',lambda root,version:None)
     calls=[]
     def run(command,*,capture=False):
         arguments=list(map(str,command));calls.append(arguments)
         if arguments[3].endswith('/update.py'):
-            device=dict(h.device,version='0.2.18')
+            device=dict(h.device,version='0.2.19')
             (h.root/'device.json').write_text(json.dumps(device))
         return SimpleNamespace(returncode=0,stdout='{"deferred": []}',stderr='')
     monkeypatch.setattr(setup_device,'run',run)

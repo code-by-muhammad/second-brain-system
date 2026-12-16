@@ -49,7 +49,7 @@ def test_locked_dependency_is_the_reviewed_version_and_method():
 def test_worker_bootstrap_and_process_matcher_agree_on_the_contract():
     assert bootstrap.REVIEWED_BASIC_MEMORY==worker.REVIEWED_VERSION
     assert (bootstrap.GUARD_EXIT,bootstrap.UNRELEASED_EXIT,bootstrap.RELEASE)==(worker.GUARD_EXIT,worker.UNRELEASED_EXIT,worker.RELEASE)==(78,75,b'start\n')
-    assert bootstrap.GUARD_REASONS==worker.REASONS and len(worker.REASONS)==8
+    assert bootstrap.GUARD_REASONS==worker.REASONS and len(worker.REASONS)==9
     assert bootstrap.GUARD_MARKER==b'index worker: guard_refused:'
     assert processes.INDEX_ARGUMENTS==worker.ARGUMENTS and processes.INDEX_WORKER==WORKER.name
     # The launcher's window always ends before the worker stops waiting.

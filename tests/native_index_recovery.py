@@ -119,9 +119,9 @@ def verify_codex(path):
 def record_source(root, output):
     device = json.loads((root / 'device.json').read_bytes())
     scenario = os.environ['QUAL_SCENARIO']
-    release_ref = os.environ['SECOND_BRAIN_REF'] if scenario == 'fresh' else 'v0.2.18'
+    release_ref = os.environ['SECOND_BRAIN_REF'] if scenario == 'fresh' else 'v0.2.19'
     release = root / 'releases' / release_ref
-    assert device['version'] == '0.2.18', device['version']
+    assert device['version'] == '0.2.19', device['version']
     assert Path(device['release_root']).resolve() == release, device['release_root']
 
     def revision(ref):
@@ -154,7 +154,7 @@ def verify_explicit_retry(call, vault):
     assert after['status'] == 'verified' and after['inventory_stable']
     assert after['coverage']['manifest_sha256'] == drift['coverage']['manifest_sha256']
     assert call('service', 'start', timeout=200)['status'] == 'started'
-    assert call('health')['version'] == '0.2.18'
+    assert call('health')['version'] == '0.2.19'
     print('PASS   installed candidate verified explicit retry and returned to authenticated health')
 
 
