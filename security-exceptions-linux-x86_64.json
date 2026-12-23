@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "reviewed_on": "2026-12-14",
+  "reviewed_on": "2026-12-24",
   "platform": "linux",
   "expected_audit_versions": {
     "agent-detector": "2.0.0",
@@ -177,10 +177,10 @@
     "app/brain_process.py": "fec9df5b3b0523e031b8ed1fd283ba1cc41b48ab27eef54584478776406a539e",
     "app/brain_release.py": "2813c8847551684364b7fb37cdeb0051bee94348c2c07d5284b52563ce229dba",
     "app/brain_selftest.py": "938e64a00ed9fe9efa0a7583962f6c0531b6bf94f26082e68155ccbf028498cc",
-    "app/brain_server.py": "3033b4419980c4807df14d277c0d3fe9726daba1a912c4b76a65d051100228a8",
+    "app/brain_server.py": "f30e5922d474244e432b1b7451af2afe272cb2c2d4bb5ae8615285eade2bf518",
     "app/brain_service.py": "eaea57f69761744ec5a8a140c5b5056373450ec857e655a02e67ab5d1f278440",
     "app/brain_settings.py": "a4fc926279f6dcbafdb4b6b6dc346c73234100ce3cac493399c2926a3750ee20",
-    "app/brain_store.py": "b3bc2a058a7062b3fa279fc37dcd4fc861dde93bfaafebc280d6c9f9a2ae9588",
+    "app/brain_store.py": "42a2563927d63e30e8e4c2688f427a4123276da8d7f9a1b4eec6e1bac55f6844",
     "app/brain_supervisor.py": "a442fc2ad7a016183d8798c58867497eb356d23fd23ed24eb8727d9cde846787",
     "app/brain_walk.py": "92d7e35a59a052f1ae920b8249a929477e2c42aa5535a5f81004c09f8f7ad24a",
     "app/brain_wiki.py": "fb564cb8ab8b937a237461b8acfb5bb68f70f1f404fe4fe1d40c06ad86f2340e",
@@ -194,6 +194,15 @@
     "update.py": "6c3b2bdab394c8212572c86d8006c6df14403c444cad2d72cef19f6994c4e489",
     "uv.lock": "f7b341aed2850785e4fbdd8510f8b1069df328eb1428a804354f2d981c4533f8"
   },
-  "exceptions": [],
+  "exceptions": [
+    {
+      "package": "pillow",
+      "version": "13.0.0",
+      "id": "GHSA-rr9w-vmjp-9cg9",
+      "review_by": "2027-01-23",
+      "disposition": "not_reachable_in_qualified_profile",
+      "basis": "Only PIL.ImageMath integer divide and modulo are affected; no product module imports Pillow and no other locked package uses ImageMath. No fixed Pillow release existed on 24 December 2026."
+    }
+  ],
   "machine": "x86_64"
 }

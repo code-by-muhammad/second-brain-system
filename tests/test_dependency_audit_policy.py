@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import date
 import json
 import hashlib
+import re
 import importlib.util
 from pathlib import Path
 import pytest
@@ -112,24 +113,43 @@ def real_report(profile_name='security-exceptions.json'):
 
 
 @pytest.mark.parametrize('system,system_name,os_name,machine,profile_name',PROFILES)
-def test_real_policy_source_bindings_and_no_advisory_exception(system,system_name,os_name,machine,profile_name):
+def test_real_policy_source_bindings_and_only_the_pillow_exception(system,system_name,os_name,machine,profile_name):
     report,policy=real_report(profile_name)
-    # FastMCP 4.1.2 fixed GHSA-vqqp-x5qm-5qp4; the product ships a later patch and carries no exception.
-    assert policy['exceptions']==[] and policy['expected_audit_versions']['fastmcp']==policy['expected_audit_versions']['fastmcp-slim']=='4.1.8'
+    # FastMCP 4.1.2 fixed GHSA-vqqp-x5qm-5qp4; the product ships a later patch. Pillow has no fixed release yet.
+    assert [(row['package'],row['version'],row['id'],row['review_by']) for row in policy['exceptions']]==[('pillow','13.0.0','GHSA-rr9w-vmjp-9cg9','2027-01-23')]
+    assert policy['expected_audit_versions']['fastmcp']==policy['expected_audit_versions']['fastmcp-slim']=='4.1.8'
     # Bind all local modules, including lazy server imports and future additions.
     expected={path.relative_to(audit.ROOT).as_posix() for path in (audit.ROOT/'app').glob('*.py')}
     expected|={'install.py','update.py','setup_runtime.py','pyproject.toml','uv.lock',
                'check_dependency_audit.py','tests/test_security_profile.py','predecessor-builds.json'}
     assert set(policy['source_sha256'])==expected
-    # With no exception to apply the gate no longer reads these; keep them true so a future exception starts from reviewed bytes.
+    # The gate reads these only when it applies an exception; keep them true at all times.
     assert all(hashlib.sha256((audit.ROOT/name).read_bytes()).hexdigest()==value for name,value in policy['source_sha256'].items())
     result=audit.assess(report,policy,audit.ROOT,today=date(2026,12,13),expected_platform=system,expected_machine=machine)
     assert result['status']=='passed; no findings' and not result['exceptions_applied']
+    # The Pillow advisory is excused up to its review date and no longer; another one on Pillow is not.
+    pillow=next(package for package in report['dependencies'] if package['name']=='pillow');pillow['vulns']=[{'id':'GHSA-rr9w-vmjp-9cg9'}]
+    inside=dict(expected_platform=system,expected_machine=machine)
+    assert audit.assess(report,policy,audit.ROOT,today=date(2027,1,23),**inside)['status']=='passed with scoped exception'
+    with pytest.raises(ValueError,match='expired'):audit.assess(report,policy,audit.ROOT,today=date(2027,1,24),**inside)
+    pillow['vulns']=[{'id':'GHSA-aaaa-bbbb-cccc'}]
+    assert audit.assess(report,policy,audit.ROOT,today=date(2026,12,24),**inside)['status']=='needs review'
+    pillow['vulns']=[]
     # The retired advisory, or any other, is no longer excused.
     for package in report['dependencies']:
         if package['name'] in ('fastmcp','fastmcp-slim'):package['vulns']=[{'id':'GHSA-vqqp-x5qm-5qp4'}]
     result=audit.assess(report,policy,audit.ROOT,today=date(2026,11,14),expected_platform=system,expected_machine=machine)
     assert result['status']=='needs review' and len(result['unresolved'])==2
+
+
+def test_nothing_outside_pillow_uses_the_affected_module():
+    """The ground of the Pillow exception, read from the packages installed on this platform."""
+    from importlib.metadata import distributions
+    users={path.as_posix() for item in distributions() if item.metadata['Name'].lower()!='pillow' for path in item.files or []
+           if path.suffix=='.py' and path.locate().is_file() and b'ImageMath' in path.locate().read_bytes()}
+    assert not users
+    product=[*(audit.ROOT/'app').glob('*.py'),*audit.ROOT.glob('*.py')]
+    assert product and not any(re.search(rb'\bPIL\b|ImageMath',path.read_bytes()) for path in product)
 
 
 @pytest.mark.parametrize('mode,code',[('good',0),('unresolved',1),('invalid',2)])
