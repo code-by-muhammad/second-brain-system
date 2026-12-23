@@ -12,7 +12,7 @@ Basic Memory stays pinned to **0.23.2** and no dependency changes. See the [v0.2
 
 `brain_search` ranked by wording only. A subject with hundreds of notes answered from the best worded one, often weeks old, and results carried no written date. The file scan that was meant to catch new notes read the vault in folder order and stopped at 10 seconds or 10,000 files, so it also cost most of the time of a search.
 
-- The scan reads up to 3,000 of the most recently changed files, newest first. The limits stay 10 seconds and 64 MiB, checked before each file. The index hits are read first, for their dates, inside the same limits. The index still covers every note, and the scan no longer changes which index hits are returned.
+- The scan reads up to 3,000 files: the index hits, for their dates, then the most recently changed files, newest first. The limits stay 10 seconds and 64 MiB, checked before each file. The index still covers every note, and the scan no longer changes which index hits are returned or their order.
 - Up to six notes are added on top of `limit`: up to five of the newest on the subject, and the best worded note the scan found that the index did not return, because it may not have it yet. Daily notes, the pages under `Maps/` and wiki pages are never among them.
 - Each result has a `date`: what the note's `captured_at`, `updated_at` or `date` says. It is `null` when the note gives no past date in ISO form, such as `2026-12-24`, when a limit is reached before the note is read, and for wiki pages, which only say when they were compiled. A file time is never shown as a date.
 

@@ -154,7 +154,8 @@ def test_a_short_name_counts_and_a_word_inside_another_does_not(brain):
 
 
 @pytest.mark.parametrize('said', ['', 'date: 2026-02-31', 'date: 4 March 2026', 'date: 2026-11-02-draft', "date: '2026-11-02", 'date: 2026-11-02"draft', 'date: 2026-11-02#archive', 'date: 2026-11-02X23:59:59', "date: '2999-01-01'", 'created: 2026-11-01',
-                                  'date: 2026-11-02\n  draft', 'date: 2026-11-02\n\n  draft', "date: 2026-11-02\ndate: 'unknown'", 'date: 2026-11-02T23:59:59+05:99', 'date: 2026-11-02T23:59:59+15:00'])
+                                  'date: 2026-11-02\n  draft', 'date: 2026-11-02\n\n  draft', "date: 2026-11-02\ndate: 'unknown'", 'date: 2026-11-02T23:59:59+05:99', 'date: 2026-11-02T23:59:59+15:00',
+                                  'date:2026-11-02', 'date: 2026-11-02\n"date": unknown', 'date: 2026-11-02\n# planned\n  draft'])
 def test_a_note_without_a_usable_date_has_none_and_is_never_the_newest(brain, said):
     dated = note('dated', '# Harbor kiosk', '2026-11-02T09:00:00+05:00', 1_000_000)
     bare = note('bare', '# Harbor kiosk', said, 4_000_000_000)
@@ -239,11 +240,13 @@ def test_a_word_only_old_notes_use_does_not_hide_the_newest_note(brain, monkeypa
     for i in range(80):
         note(f'plain{i}', '# Weather', '2026-11-01T09:00:00+05:00', 500_000 + i)
     newest = note('new', '# Harbor kiosk went live', '2026-12-20T09:00:00+05:00', 2_000_000)
-    monkeypatch.setattr(store, 'FRESH_FILES', 101)
+    monkeypatch.setattr(store, 'FRESH_FILES', 108)
     assert newest in [row['path'] for row in search_function(old)('Harbor kiosk Twilio porting status', '', 8)['results']]
 
 
-@pytest.mark.parametrize('query,body', [('invoice 1042', '# Invoice no. 1042 sent'), ('status of v0.2.14', '# Release v0.2.14 is out')])
+@pytest.mark.parametrize('query,body', [('invoice 1042', '# Invoice no. 1042 sent'), ('status of v0.2.14', '# Release v0.2.14 is out'),
+                                        ('v0.2.13rc1 status', '# v0.2.13rc1 released'), ('why 3.2GB', '# Backup is now 3.2GB'),
+                                        ('status of Acme', '# AcmeCorp went live'), ('GHL status', '# myGHLSync works'), ('注文状況', '# 本日の注文状況は良好')])
 def test_a_long_number_and_a_version_are_found_as_they_are(brain, query, body):
     for i in range(5):
         note(f'near{i}', f'# Invoice 104{i + 5} sent, v0.2.2{i}', f'2026-12-1{i}T09:00:00+05:00', 2_000_000 + i)
@@ -260,7 +263,8 @@ def test_a_domain_or_file_name_finds_its_subject(brain, query, name):
 def test_a_short_version_does_not_match_a_longer_one(brain):
     for i in (10, 14, 19):
         note(f'long{i}', f'# Release v0.2.{i}', '2026-12-10T09:00:00+05:00', 2_000_000 + i)
-    note('short', '# Release v0.2.1', '2026-10-01T09:00:00+05:00', 1_000_000)
+    note('longer', '# Release v0.2.1.5 on 10.0.2.1', '2026-12-10T09:00:00+05:00', 2_000_000)
+    note('short', '# Release v0.2.1.', '2026-10-01T09:00:00+05:00', 1_000_000)
     assert recent('v0.2.1 status') == ['short'] and recent('0.2.1') == ['short']
 
 
@@ -295,32 +299,50 @@ def test_a_note_is_read_once_when_the_scan_already_has_it(brain, monkeypatch):
     assert len(reads) == len(old)
 
 
+def test_a_newer_index_hit_keeps_its_place(brain):
+    old = history(5)
+    added = note('new', '# Harbor kiosk went live', '2026-12-20T09:00:00+05:00', 2_000_000)
+    for limit in (2, 5):
+        paths = [row['path'] for row in search_function(old)('Harbor kiosk', '', limit)['results']]
+        assert added in paths[:3] and [path for path in paths if path in old[:limit]] == old[:limit]
+
+
+def test_the_ending_of_a_domain_is_not_a_subject(brain):
+    note('site', '# Acme site is live', '2026-12-01T09:00:00+05:00', 1_000_000)
+    for i in range(3):
+        note(f'blog{i}', '# Other blog on example.com', '2026-12-10T09:00:00+05:00', 2_000_000 + i)
+    assert recent('current status of acme.com') == ['site']
+
+
 def test_the_dates_of_index_hits_are_read_first_and_inside_the_limits(brain, monkeypatch):
     old = history(3); reads = []; whole = store._note_bytes
     for i in range(4):
         note(f'new{i}', '# Harbor kiosk went live', '2026-12-20T09:00:00+05:00', 2_000_000 + i)
-    monkeypatch.setattr(store, 'FRESH_FILES', 2)
+    monkeypatch.setattr(store, 'FRESH_FILES', 5)
     monkeypatch.setattr(store, '_note_bytes', lambda path: reads.append((path.stem, len(whole(path)))) or whole(path))
     answer = search_function(old)('Harbor kiosk', '', 8)
     assert [name for name, _ in reads] == ['old00', 'old01', 'old02', 'new3', 'new2']
-    assert answer['fresh_file_scope']['bytes_read'] == sum(size for _, size in reads)
+    assert answer['fresh_file_scope']['bytes_read'] == sum(size for _, size in reads) and answer['fresh_file_scope']['files_examined'] == 5
     assert all(row['date'] for row in answer['results'])
     clock = iter(range(0, 1000, 11)); reads.clear()
     monkeypatch.setattr(store.time, 'monotonic', lambda: next(clock))
     assert len(search_function(old)('Harbor kiosk', '', 8)['results']) == 3 and reads == []
 
 
-def test_a_note_with_nearly_every_word_is_on_the_subject(brain):
-    """One word that only an old quote has must not outweigh the four that name the subject."""
+@pytest.mark.parametrize('query', ['warehouse scanner Quartz status', 'Harbor warehouse barcode scanner Quartz status',
+                                   'Harbor warehouse barcode scanner Quartz quote status'])
+def test_a_note_with_two_thirds_of_the_words_is_on_the_subject(brain, query):
+    """One word that only an old quote has must not outweigh the others, which name the subject."""
     for i in range(500):
-        note(f'log{i:03}', '# Riverside warehouse barcode scanner', f'2026-0{i % 6 + 2}-01T09:00:00+05:00', 1_000_000 + i)
-    note('quote', '# Riverside warehouse barcode scanner Honeywell quote', '2026-01-10T09:00:00+05:00', 1_000)
-    note('new', '# Riverside warehouse barcode scanner is live', '2026-12-20T09:00:00+05:00', 2_000_000)
-    assert recent('Riverside warehouse barcode scanner Honeywell status')[0] == 'new'
+        note(f'log{i:03}', '# Harbor warehouse barcode scanner', f'2026-0{i % 6 + 2}-01T09:00:00+05:00', 1_000_000 + i)
+    note('quote', '# Harbor warehouse barcode scanner Quartz quote', '2026-01-10T09:00:00+05:00', 1_000)
+    note('new', '# Harbor warehouse barcode scanner is live', '2026-12-20T09:00:00+05:00', 2_000_000)
+    assert recent(query)[0] == 'new'
 
 
 def test_a_date_may_carry_a_comment(brain):
     assert date_of(note('plan', '# Harbor', 'date: 2026-11-02 # planned', 1_000_000)) == '2026-11-02'
+    assert store._written('a.md', '---\ncaptured_at: 2026-12-01\n  # c\ndate: 2026-10-01\n---\n')[1] == '2026-12-01'
     assert store._written('a.md', '---\ndate: 2026-11-02\n---extra\n') == (None, None)
     assert store._written('a.md', '---\n---\nbody\ndate: 2026-11-02\n\n---\n') == (None, None)
 

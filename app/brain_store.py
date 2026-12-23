@@ -298,7 +298,7 @@ _WIKI = '02-Areas/AI-Memory/Wiki/'
 _LISTS = ('05-Daily/','Maps/',_WIKI)
 # Words that ask about the present or carry no subject.
 _ASK = set('the and for with was were where what which how does this that from about built project of to in on is a an it or at by be do my we are '
-           'status current currently latest update updates updated recent newest now today progress state done'.split())
+           'status current currently latest update updates updated recent newest now today progress state done com www http https md'.split())
 
 class FreshMatches(list):
     """Best worded matches, plus the notes to add to an index answer, the dates read and the coverage of the bounded scan."""
@@ -310,10 +310,10 @@ def _written(rel,text):
     if not head or rel.startswith(_WIKI):return None,None
     said={};key=''
     for line in head[1].split('\n'):
-        if not line.strip():continue
+        if not line.strip() or line.lstrip()[0]=='#':continue
         # An indented line goes on with the value above it, so that value is not a plain date.
         if line[0] in ' \t':said.pop(key,None);continue
-        key,_,value=line.partition(':');value=re.split(r'\s#',value)[0].strip() if len(value)<=100 else ''
+        key,_,value=(line+' ').partition(': ');key=key.strip('\'" ');value=re.split(r'\s#',value)[0].strip() if len(value)<=100 else ''
         if len(value)>1 and value[0]==value[-1] and value[0] in '\'"':value=value[1:-1]
         # The last of two equal keys counts, as in YAML.
         said[key]=value if re.fullmatch(r'\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d[\d:.]*(?:Z|[+-](?:0\d|1[0-4]):?[0-5]\d)?)?',value) else ''
@@ -336,17 +336,21 @@ def _plain(raw):return raw.decode('utf-8-sig').replace('\r\n','\n').replace('\r'
 
 def _subject(query,skip=_ASK):
     """A pattern for each word that can name the subject. A short word must stand alone, so 'cat' is not found in
-    'education'. A short number or a year needs the word before it, so 'PR 21' is not found in the date of every note of
-    the 21st. At most 40 words, which keeps a long question over large notes inside the time limit."""
+    'education', but it can be a part of a name such as 'AcmeCorp'. A short number or a year needs the word before it, so
+    'PR 21' is not found in the date of every note of the 21st. A version matches only itself. At most 40 words, which
+    keeps a long question over large notes inside the time limit."""
     words={};before=''
-    for term in re.findall(r'v?\d+(?:\.\d+)+|\w+',query.lower()):
+    for term in re.findall(r'v?\d+(?:\.\d+)+\w*|\w+',query.lower()):
         bound=bool(re.fullmatch(r'\d\d?|(?:19|20)\d\d',term));name=before if bound else term
         if len(name)>1 and name not in skip and len(words)<40:
-            base=term[:-1] if term.endswith('s') and len(term)>4 else term
-            lead=re.escape(before)+r'[\W_]{0,3}' if bound else ''
-            if '.' in term:base=term.lstrip('v');lead='v?'
-            alone=len(base)<5 or term.isdigit() or '.' in term
-            words[lead+term]=(base,re.compile(rf'(?<![^\W_]){lead}{re.escape(base)}s?(?![^\W_])' if alone else re.escape(base)))
+            base=term[:-1] if term.endswith('s') and len(term)>4 else term;lead=re.escape(before)+r'[\W_]{0,3}' if bound else ''
+            pattern=f'(?i:{lead}{re.escape(base)}s?)'
+            if '.' in term:
+                base=term.lstrip('v');pattern=rf'(?<![^\W_])(?<!\d\.)(?i:v?{re.escape(base)})(?![^\W_])(?!\.\d)'
+            # Scripts without spaces between words have no word ends to look for.
+            elif term.isdigit() or len(base)<5 and base.isascii():
+                pattern=rf'(?:(?<![^\W_])|(?<=[a-z])(?=[A-Z])){pattern}(?:(?![^\W_])|(?=[A-Z][a-z]))'
+            words[lead+term]=(base,re.compile(pattern))
         before=term
     return words
 
@@ -354,13 +358,13 @@ def _newest(rows,words,files):
     """The newest dated notes on the subject. rows: (note, its date, the query words it has)."""
     # A word that no scanned note has says nothing about the newest ones.
     seen={word:count for word in words if (count:=sum(word in has for _,_,has in rows))};picked=[]
-    # Rarer words name the subject. The first rule suits a long question, where one word may be missing whatever its
-    # weight; the second needs the rarest words. Chosen on 22 real questions, 24 Dec 2026: each rule alone missed notes
-    # that the other found.
-    for power,share,most,near in ((1,.35,3,len(seen)>3),(2,.5,2,False)):
+    # Rarer words name the subject. The first rule suits a long question and also takes a note with two thirds of the
+    # words, whatever their weight; the second needs the rarest words. Chosen on 22 real questions, 24 Dec 2026: each
+    # rule alone missed notes that the other found.
+    for power,share,most,near in ((1,.35,3,len(seen)>2),(2,.5,2,False)):
         weight={word:math.log(1+files/(1+count))**power for word,count in seen.items()}
         on=[(when,row) for row,when,has in rows if when and has and not row['path'].startswith(_LISTS)
-            and (sum(weight[word] for word in has)>=share*sum(weight.values()) or near and len(has)>=len(seen)-1)]
+            and (sum(weight[word] for word in has)>=share*sum(weight.values()) or near and 3*len(has)>=2*len(seen))]
         picked+=sorted(on,key=lambda item:item[0],reverse=True)[:most]
     return [row for _,row in sorted({row['path']:(when,row) for when,row in picked}.values(),key=lambda item:item[0],reverse=True)]
 
@@ -400,19 +404,21 @@ def fresh_search(query:str,limit:int=6,indexed=()):
     try:
       # First the index hits, for their dates. Only the scanned files decide what is newest on the subject.
       for rel in indexed:
-        try:known[VAULT/rel]=read(VAULT/rel)
+        try:known[VAULT/rel]=read(VAULT/rel);files+=1
         except WalkLimit:raise
         except (OSError,ValueError,UnicodeError):continue
       for p in paths():
         try:
-            check();files+=1
-            if files>FRESH_FILES:raise WalkLimit('fresh_search_file_limit')
+            check()
+            if p not in known:
+                files+=1
+                if files>FRESH_FILES:raise WalkLimit('fresh_search_file_limit')
             rel,info,text,when=known.get(p) or read(p)
-            low=text.lower();title=p.stem.lower()
-            named={t for t,(_,pattern) in words.items() if pattern.search(title)}
-            inside={t for t,(base,pattern) in words.items() if base in low and pattern.search(low)};has=named|inside
+            low=text.lower()
+            named={t for t,(_,pattern) in words.items() if pattern.search(p.stem)}
+            inside={t for t,(base,pattern) in words.items() if base in low and pattern.search(text)};has=named|inside
             if has:
-                line=next((i+1 for i,l in enumerate(text.splitlines()) if any(words[t][1].search(l.lower()) for t in inside)),1) if inside else 1
+                line=next((i+1 for i,l in enumerate(text.splitlines()) if any(words[t][1].search(l) for t in inside)),1) if inside else 1
                 rows.append(({'path':rel,'line':line,'matches':len(has)+5*len(named),'mtime':info.st_mtime,'date':dates[rel]},when,has))
         except WalkLimit:raise
         except (OSError,ValueError,UnicodeError):skipped+=1;continue
@@ -423,5 +429,5 @@ def fresh_search(query:str,limit:int=6,indexed=()):
     return FreshMatches(best[:max(1,min(limit,15))],
         {'status':'partial' if reason or skipped else 'complete within Markdown file scope','reason':reason,
          'files_examined':min(files,FRESH_FILES),'bytes_read':total,'skipped':skipped,
-         'scope':f'newest visible regular .md files; hidden/linked directories excluded; 10 seconds/{FRESH_FILES} files/64 MiB; ranking is lexical'},
+         'scope':f'newest visible regular .md files; linked directories and names starting with a dot excluded; 10 seconds/{FRESH_FILES} files/64 MiB; ranking is lexical'},
         [*_newest(rows,words,files),*([unindexed] if unindexed else [])],dates)
