@@ -184,7 +184,8 @@ def guard_search_refresh():
     """The server's form: install the patch, or say loudly that it is off and go on.
 
     The patch is a memory guard, not a security control. A server that refused to start would stop every capture;
-    one that runs without the patch indexes as the pinned release does, and says so on standard error."""
+    one that runs without the patch says so on standard error, and brain_health reports the patch as off. On Windows
+    the process memory limit still applies when the supervisor could set it; brain_health reports that too."""
     try:install_search_refresh()
     except Refused as error:
         print('brain server: MEMORY GUARD OFF: search refresh patch refused: '+str(error),file=sys.stderr,flush=True)
