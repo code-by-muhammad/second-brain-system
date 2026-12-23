@@ -69,6 +69,11 @@ def test_every_result_says_when_its_note_was_written(brain):
     assert dates[newest] == '2026-12-21T11:34:27+05:00' and dates[old[0]] == '2026-11-01T09:00:00+05:00'
 
 
+def test_a_page_under_maps_is_one_in_any_letter_case():
+    assert store._listed('maps/AI-Context.md') and store._listed('02-areas/AI-Memory/wiki/Index.md') and not store._listed('01-Projects/Maps/a.md')
+    assert store._written('02-areas/ai-memory/wiki/Index.md', '---\ndate: 2026-11-02\n---\n') == (None, None)
+
+
 def test_a_new_note_sharing_only_common_words_is_not_newest_on_the_subject(brain):
     old = history(12)
     for i in range(12):
@@ -156,7 +161,8 @@ def test_a_short_name_counts_and_a_word_inside_another_does_not(brain):
 @pytest.mark.parametrize('said', ['', 'date: 2026-02-31', 'date: 4 March 2026', 'date: 2026-11-02-draft', "date: '2026-11-02", 'date: 2026-11-02"draft', 'date: 2026-11-02#archive', 'date: 2026-11-02X23:59:59', "date: '2999-01-01'", 'created: 2026-11-01',
                                   'date: 2026-11-02\n  draft', 'date: 2026-11-02\n\n  draft', "date: 2026-11-02\ndate: 'unknown'", 'date: 2026-11-02T23:59:59+05:99', 'date: 2026-11-02T23:59:59+15:00',
                                   'date:2026-11-02', 'date: 2026-11-02\n"date": unknown', 'date: 2026-11-02\n# planned\n  draft',
-                                  '\'"date"\': 2026-11-02', '" date ": 2026-11-02', '"date: 2026-11-02'])
+                                  '\'"date"\': 2026-11-02', '" date ": 2026-11-02', '"date: 2026-11-02',
+                                  '\u00a0date: 2026-11-02', 'date: 2026-11-02\u00a0# archived'])
 def test_a_note_without_a_usable_date_has_none_and_is_never_the_newest(brain, said):
     dated = note('dated', '# Harbor kiosk', '2026-11-02T09:00:00+05:00', 1_000_000)
     bare = note('bare', '# Harbor kiosk', said, 4_000_000_000)
@@ -261,15 +267,16 @@ def test_a_domain_or_file_name_finds_its_subject(brain, query, name):
     assert recent(query) == [name]
 
 
-@pytest.mark.parametrize('query,body', [('current status of Acme', 'AcmeHQ moved'), ('Acme', 'acmecorp'), ('tax status', 'Taxes were filed'), ('VPS status', 'VPS2 rebooted'),
+@pytest.mark.parametrize('query,body', [('current status of Acme', 'AcmeHQ moved'), ('tax status', 'Taxes were filed'), ('VPS status', 'VPS2 rebooted'),
                                         ('GPT', 'GPT5'), ('CRM', 'myCRM2'), ('PR status', 'PR21 merged'), ('plan', 'Planning'), ('box', 'Boxes'), ('invoice 1042', 'INV1042'),
-                                        ('ticket 4821', 'JIRA4821'), ('2026 status', 'Goals for 2026 agreed')])
-def test_a_short_word_or_number_is_found_where_a_word_starts(brain, query, body):
+                                        ('ticket 4821', 'JIRA4821'), ('2026 status', 'Goals for 2026 agreed'),
+                                        ('.NET status', '.NET 9 installed'), ('ship', 'Shipping'), ('fix', 'Fixed'), ('invoice 1042', 'inv1042.pdf was paid'), ('invoice 2041', 'INV-2041 was paid')])
+def test_a_short_word_or_number_is_found_with_an_ending_or_in_a_name(brain, query, body):
     note('new', f'# {body}', '2026-12-20T09:00:00+05:00', 2_000_000)
     assert recent(query) == ['new']
 
 
-@pytest.mark.parametrize('query,body', [('cat', 'Education'), ('port status', 'Report'), ('PR status', 'Product price'), ('invoice 1042', '21042 and a1042f'), ('PR 21', 'Issue 212 on 2026-12-21')])
+@pytest.mark.parametrize('query,body', [('cat', 'Education'), ('cat', 'CATEGORY'), ('port status', 'Report'), ('status of the app', 'Invoice approved, webapp applied'), ('tax status', 'Taxi booked'), ('PR status', 'Product price'), ('invoice 1042', '21042 and a1042f'), ('PR 21', 'Issue 212 on 2026-12-21')])
 def test_a_short_word_or_number_inside_another_is_not_found(brain, query, body):
     note('other', f'# {body}', '2026-12-20T09:00:00+05:00', 2_000_000)
     assert recent(query) == []
@@ -326,7 +333,7 @@ def test_the_ending_of_a_domain_is_not_a_subject(brain):
     note('site', '# Acme site is live', '2026-12-01T09:00:00+05:00', 1_000_000)
     for i in range(3):
         note(f'blog{i}', '# Other blog on https://www.example.com and example.org', '2026-12-10T09:00:00+05:00', 2_000_000 + i)
-    for query in ('current status of acme.com', 'https://www.acme.com', 'is acme.org live'):
+    for query in ('current status of acme.com', 'https://www.acme.com', 'www.acme.com', 'is acme.org live'):
         assert recent(query)[0] == 'site', query
     note('http', '# HTTP is enabled', '2026-12-12T09:00:00+05:00', 1_000_000)
     assert recent('HTTP gateway status')[0] == 'http'
