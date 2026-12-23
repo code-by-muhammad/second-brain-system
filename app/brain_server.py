@@ -91,20 +91,17 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
                             'updated_at':hit.get('updated_at'),
                             'snippet':(hit.get('matched_chunk') or hit.get('content') or '')[:950]})
         results.append({'query':q,'results':compact,'has_more':hits.get('has_more',False)})
-    known=' '.join(f"{hit['title']} {hit['snippet']}" for arm in results for hit in arm['results'])
-    fresh=store.fresh_search(english_query or query,limit,known)
     fused={}
     for arm in results:
         for rank,hit in enumerate(arm['results'],1):
             row=fused.setdefault(hit['path'],{**hit,'fusion_score':0})
             row['fusion_score']+=1/(30+rank)
     ranked=sorted(fused.values(),key=lambda h:-h['fusion_score'])[:limit]
+    fresh=store.fresh_search(english_query or query,limit,fused)
     # On top of the limit: the newest notes on the subject, so an old answer does not hide a newer one, and the best
-    # worded note the index did not return, which it may not have yet. An index hit that is also one of the newest can
-    # move up. Other files only fill what the index left open.
-    unknown=[hit for hit in fresh if hit['path'] not in fused and not hit['path'].startswith(store._LISTS)]
-    added=[*fresh.recent,*unknown[:1]]
-    combined={hit['path']:hit for pair in zip_longest(ranked,added) for hit in pair if hit}
+    # worded note the index did not return. An index hit that is also one of the newest can move up. Other files only
+    # fill what the index left open.
+    combined={hit['path']:hit for pair in zip_longest(ranked,fresh.added) for hit in pair if hit}
     for hit in fresh:
         if len(combined)<limit:combined.setdefault(hit['path'],hit)
     combined=[{'fusion_score':0,**fused.get(path,hit),'date':fresh.dates[path] if path in fresh.dates else store.note_date(path)} for path,hit in combined.items()]

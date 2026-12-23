@@ -301,19 +301,23 @@ _ASK = set('the and for with was were where what which how does this that from a
            'status current currently latest update updates updated recent newest now today progress state done'.split())
 
 class FreshMatches(list):
-    """Best worded matches, plus the newest notes on the subject, the dates read and the coverage of the bounded file scan."""
-    def __init__(self,rows,scope,recent=(),dates=()):super().__init__(rows);self.scope=scope;self.recent=list(recent);self.dates=dict(dates)
+    """Best worded matches, plus the notes to add to an index answer, the dates read and the coverage of the bounded scan."""
+    def __init__(self,rows,scope,added=(),dates=()):super().__init__(rows);self.scope=scope;self.added=list(added);self.dates=dict(dates)
 
 def _written(rel,text):
     """The date a note says it was written, as a moment and as text. A file time only says when this device received it."""
-    head=re.match(r'---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)',text,re.S)
+    head=re.match(r'---[ \t]*\n(.*?)^---[ \t]*$',text,re.S|re.M)
     if not head or rel.startswith(_WIKI):return None,None
-    said={key:value for key,_,value in re.findall(r'''(?m)^(captured_at|updated_at|date): *(['"]?)([^'"\n#]+)\2[ \t]*(?:#.*)?$''',head[1])}
+    said={}
+    for key,value in re.findall(r'(?m)^(captured_at|updated_at|date):([^\n]{1,100})$',head[1]):
+        value=re.split(r'\s#',value)[0].strip()
+        if len(value)>1 and value[0]==value[-1] and value[0] in '\'"':value=value[1:-1]
+        if re.fullmatch(r'\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d[\d:.]*(?:Z|[+-]\d\d:?\d\d)?)?',value):said[key]=value
     for key in ('captured_at','updated_at','date'):
-        try:when=datetime.fromisoformat(said.get(key,'').strip())
+        try:when=datetime.fromisoformat(said.get(key,''))
         except ValueError:continue
         if not when.tzinfo:when=when.replace(tzinfo=TZ)
-        if when<=datetime.now(TZ):return when,said[key].strip()
+        if when<=datetime.now(TZ):return when,said[key]
     return None,None
 
 def _offline(info):return bool(getattr(info,'st_file_attributes',0)&(0x1000|0x40000|0x400000))
@@ -330,26 +334,25 @@ def note_date(relative:str):
     try:_scannable(VAULT/relative);return _written(relative,_plain(_note_bytes(VAULT/relative)))[1]
     except (OSError,ValueError):return None
 
-def _subject(query):
+def _subject(query,skip=_ASK):
     """A pattern for each word that can name the subject. A short word must stand alone, so 'cat' is not found in
-    'education', and a number needs the word before it, so 'PR 21' is not found in the date of every note of the 21st.
-    At most 40 words, which keeps a long question over large notes inside the time limit."""
+    'education'. A short number or a year needs the word before it, so 'PR 21' is not found in the date of every note of
+    the 21st. At most 40 words, which keeps a long question over large notes inside the time limit."""
     words={};before=''
-    for term in re.findall(r'[\w]+',query.lower()):
-        number=term.isdigit();name=before if number else term
-        if len(name)>1 and name not in _ASK and len(words)<40:
+    for term in re.findall(r'\w+(?:\.\w+)*',query.lower()):
+        bound=bool(re.fullmatch(r'\d\d?|(?:19|20)\d\d',term));name=before if bound else term
+        if len(name)>1 and name not in skip and len(words)<40:
             base=term[:-1] if term.endswith('s') and len(term)>4 else term
-            lead=re.escape(before)+r'[\W_]{0,3}' if number else ''
-            alone=number or len(base)<5
+            lead=re.escape(before)+r'[\W_]{0,3}' if bound else ''
+            alone=len(base)<5 or term.isdigit()
             words[lead+term]=(base,re.compile(rf'(?<![^\W_]){lead}{re.escape(base)}s?(?![^\W_])' if alone else re.escape(base)))
         before=term
     return words
 
-def _newest(rows,words,files,known):
+def _newest(rows,words,files):
     """The newest dated notes on the subject. rows: (note, its date, the query words it has)."""
-    seen={word:sum(word in has for _,_,has in rows) for word in words};picked=[]
-    # A word that only the index knows names a subject without recent notes. A word nobody uses says nothing.
-    seen={word:count for word,count in seen.items() if count or words[word][1].search(known)}
+    # A word that no scanned note has says nothing about the newest ones.
+    seen={word:count for word in words if (count:=sum(word in has for _,_,has in rows))};picked=[]
     # Rarer words name the subject. The first rule suits a long question; the second needs its rarest words. Chosen on
     # 22 real questions, 24 Dec 2026: each rule alone missed notes that the other found.
     for power,share,most in ((1,.35,3),(2,.5,2)):
@@ -360,9 +363,9 @@ def _newest(rows,words,files,known):
     return [row for _,row in sorted({row['path']:(when,row) for when,row in picked}.values(),key=lambda item:item[0],reverse=True)]
 
 
-def fresh_search(query:str,limit:int=6,known:str=''):
+def fresh_search(query:str,limit:int=6,indexed=()):
     clean_text(query,1000)
-    words=_subject(query)
+    words=_subject(query) or _subject(query,())
     rows=[];dates={};started=time.monotonic();files=0;total=0;skipped=0;reason=None
     def check(seconds=10):
         if time.monotonic()-started>=seconds:raise WalkLimit('fresh_search_time_limit')
@@ -379,6 +382,7 @@ def fresh_search(query:str,limit:int=6,known:str=''):
                 dirs[:]=[name for name in dirs if not name.startswith('.') and not (parent/name).is_symlink() and not os.path.isjunction(parent/name)]
                 for name in names:
                     if name.lower().endswith('.md') and not name.startswith('.'):
+                        check(5)
                         try:newest.append((os.lstat(parent/name).st_mtime,parent/name))
                         except OSError:skipped+=1
         except WalkLimit as error:reason=str(error)
@@ -395,16 +399,19 @@ def fresh_search(query:str,limit:int=6,known:str=''):
             text=_plain(raw); low=text.lower()
             title=p.stem.lower()
             named={t for t,(_,pattern) in words.items() if pattern.search(title)}
-            has=named|{t for t,(base,pattern) in words.items() if base in low and pattern.search(low)}
+            inside={t for t,(base,pattern) in words.items() if base in low and pattern.search(low)};has=named|inside
             when,date=_written(rel,text);dates[rel]=date
             if has:
-                line=next((i+1 for i,l in enumerate(text.splitlines()) if any(pattern.search(l.lower()) for _,pattern in words.values())),1)
+                line=next((i+1 for i,l in enumerate(text.splitlines()) if any(words[t][1].search(l.lower()) for t in inside)),1) if inside else 1
                 rows.append(({'path':rel,'line':line,'matches':len(has)+5*len(named),'mtime':info.st_mtime,'date':date},when,has))
         except WalkLimit:raise
         except (OSError,ValueError,UnicodeError):skipped+=1;continue
     except WalkLimit as error:reason=str(error)
-    return FreshMatches(sorted((row for row,_,_ in rows),key=lambda x:(-x['matches'],-x['mtime']))[:max(1,min(limit,15))],
+    best=sorted((row for row,_,_ in rows),key=lambda x:(-x['matches'],-x['mtime']))
+    # The best worded note the index did not return, which it may not have yet.
+    unindexed=next((row for row in best if row['path'] not in indexed and not row['path'].startswith(_LISTS)),None)
+    return FreshMatches(best[:max(1,min(limit,15))],
         {'status':'partial' if reason or skipped else 'complete within Markdown file scope','reason':reason,
          'files_examined':min(files,FRESH_FILES),'bytes_read':total,'skipped':skipped,
          'scope':f'newest visible regular .md files; hidden/linked directories excluded; 10 seconds/{FRESH_FILES} files/64 MiB; ranking is lexical'},
-        _newest(rows,words,files,known.lower()),dates)
+        [*_newest(rows,words,files),*([unindexed] if unindexed else [])],dates)

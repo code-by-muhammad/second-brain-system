@@ -16,7 +16,7 @@ Basic Memory stays pinned to **0.23.2** and no dependency changes. See the [v0.2
 - Up to six notes are added on top of `limit`: up to five of the newest on the subject, and the best worded note the scan found that the index did not return, because it may not have it yet.
 - Each result has a `date`: what the note's `captured_at`, `updated_at` or `date` says. It is `null` when the note gives no past date in ISO form, such as `2026-12-24`, and for wiki pages, which only say when they were compiled. A file time is never shown as a date.
 
-On a copy of a real index with 11,672 notes, 12 questions about current state found the newest note 11 times instead of 4. Ten further questions found it 10 times; they were used once to choose between two matching rules, so they are not an independent test. Four of five questions about an old fact still found it in `results`, against five before. A search usually took 6 to 10 seconds instead of 12 to 16.
+On a copy of a real index with 11,672 notes, 12 questions about current state found the newest note 11 times instead of 4. Ten further questions found it 10 times; they were used once to choose between two matching rules, so they are not an independent test. Four of five questions about an old fact still found it in `results`, against five before. A search usually took 6 to 11 seconds instead of 12 to 16.
 
 ## A capture waits for the maintenance pass
 
@@ -40,7 +40,7 @@ An installed v0.2.16, v0.2.17 or v0.2.18 app qualifies through its own retained,
 
 - The newest notes come from the most recently changed files. On a device that has just cloned the notes, all files are equally new and the scan may miss them; the index does not.
 - An older note that only the previous file scan ranked can now sit in `fresh_file_matches` and not in `results`.
-- "On the subject" is judged by shared words. It can miss a newest note that names the subject differently, or add notes that share only its commoner words. Read the note before you rely on it. A query in another language or script still needs `english_query`.
+- "On the subject" is judged by shared words. It can miss a newest note that names the subject differently, or add up to five newer notes that share only its commoner words, such as other invoices or other pull requests. They never replace an index hit. Read the note before you rely on it. A query in another language or script still needs `english_query`.
 - Daily notes, the pages under `Maps/` and wiki pages are never added as the newest note. Search still finds them.
 - The v0.2.18 limits still apply: relations repeat once per pending refresh marker, observations come back in id order, and running `bm` or `basic-memory` directly uses the unpatched library.
 - The memory limit applies on Windows only.

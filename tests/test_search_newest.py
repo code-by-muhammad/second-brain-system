@@ -6,6 +6,7 @@ import json
 from itertools import zip_longest
 import os
 from pathlib import Path
+import time
 
 import pytest
 
@@ -46,6 +47,12 @@ def history(count):
             for i in range(count)]
 
 
+def newest(query):
+    """The notes a search adds as the newest, without the one added because the index lacks it."""
+    everything = [path.relative_to(store.VAULT).as_posix() for path in store.VAULT.rglob('*.md')]
+    return [row['path'] for row in store.fresh_search(query, 6, everything).added]
+
+
 def test_the_newest_note_on_the_subject_is_near_the_top(brain):
     old = history(20)
     newest = note('new', '# Harbor kiosk went live, delivery untested', '2026-12-21T11:34:27+05:00', 2_000_000)
@@ -67,14 +74,14 @@ def test_a_new_note_sharing_only_common_words_is_not_newest_on_the_subject(brain
     for i in range(12):
         note(f'other{i:02}', '# Bakery phone number status', f'2026-12-{i + 1:02}T09:00:00+05:00', 1_500_000 + i)
     stray = note('stray', '# Bakery phone number status', '2026-12-22T09:00:00+05:00', 2_000_000)
-    recent = [row['path'] for row in store.fresh_search('Harbor kiosk registration status').recent]
+    recent = newest('Harbor kiosk registration status')
     assert recent and stray not in recent and set(recent) <= set(old)
 
 
 def test_a_note_date_beats_the_file_time_a_sync_gave_it(brain):
     older = note('older', '# Harbor kiosk', '2026-11-02T09:00:00+05:00', 9_000_000)
     newer = note('newer', '# Harbor kiosk', '2026-12-02T09:00:00+05:00', 1_000_000)
-    assert [row['path'] for row in store.fresh_search('Harbor kiosk').recent] == [newer, older]
+    assert newest('Harbor kiosk') == [newer, older]
 
 
 def test_a_short_budget_is_spent_on_the_newest_files(brain, monkeypatch):
@@ -99,11 +106,11 @@ def test_pages_that_list_every_subject_are_not_the_newest_on_one(brain):
     note('Index', '- Harbor kiosk', '2026-12-22', 2_000_001, folder='02-Areas/AI-Memory/Wiki/')
     note('Harbor', '# Harbor kiosk\n\nSource date: 2026-09-01', '2026-12-22', 2_000_002, folder='02-Areas/AI-Memory/Wiki/Sources/')
     note('AI-Context', '- Harbor kiosk went live', '2026-12-22', 2_000_003, folder='Maps/')
-    assert [row['path'] for row in store.fresh_search('Harbor kiosk').recent] == [subject]
+    assert newest('Harbor kiosk') == [subject]
 
 
 def recent(query):
-    return [Path(row['path']).stem for row in store.fresh_search(query).recent]
+    return [Path(path).stem for path in newest(query)]
 
 
 def test_words_shared_with_other_subjects_do_not_hide_the_named_one(brain):
@@ -132,7 +139,7 @@ def test_a_short_name_counts_and_a_word_inside_another_does_not(brain):
     assert recent('current status of QA') == ['qa'] and recent('cat') == ['cat']
 
 
-@pytest.mark.parametrize('said', ['', 'date: 2026-02-31', 'date: 4 March 2026', 'date: 2026-11-02-draft', "date: '2026-11-02", 'date: 2026-11-02"draft', "date: '2999-01-01'", 'created: 2026-11-01'])
+@pytest.mark.parametrize('said', ['', 'date: 2026-02-31', 'date: 4 March 2026', 'date: 2026-11-02-draft', "date: '2026-11-02", 'date: 2026-11-02"draft', 'date: 2026-11-02#archive', 'date: 2026-11-02X23:59:59', "date: '2999-01-01'", 'created: 2026-11-01'])
 def test_a_note_without_a_usable_date_has_none_and_is_never_the_newest(brain, said):
     dated = note('dated', '# Harbor kiosk', '2026-11-02T09:00:00+05:00', 1_000_000)
     bare = note('bare', '# Harbor kiosk', said, 4_000_000_000)
@@ -210,12 +217,38 @@ def test_a_number_belongs_to_the_word_before_it(brain, query):
     assert recent('PR 21 review') == ['review'] and recent('status of 21') == []
 
 
-def test_a_subject_with_only_old_notes_does_not_get_new_notes_of_others(brain, monkeypatch):
-    zephyr = note('zephyr', '# Zephyr invoice', '2026-10-01T09:00:00+05:00', 1_000)
-    others = [note(f'other{i}', '# Invoice of another client', f'2026-12-0{i + 1}T09:00:00+05:00', 2_000_000 + i) for i in range(5)]
-    monkeypatch.setattr(store, 'FRESH_FILES', 5)
-    paths = [row['path'] for row in search_function([zephyr])('Zephyr invoice status', '', 1)['results']]
-    assert paths[0] == zephyr and len(set(paths) & set(others)) <= 1
+def test_a_word_only_old_notes_use_does_not_hide_the_newest_note(brain, monkeypatch):
+    old = [note(f'port{i}', '# Harbor kiosk Twilio porting', f'2026-09-0{i + 1}T09:00:00+05:00', 1_000 + i) for i in range(8)]
+    for i in range(20):
+        note(f'kiosk{i:02}', '# Harbor kiosk visit', f'2026-11-{i + 1:02}T09:00:00+05:00', 1_000_000 + i)
+    for i in range(80):
+        note(f'plain{i}', '# Weather', '2026-11-01T09:00:00+05:00', 500_000 + i)
+    newest = note('new', '# Harbor kiosk went live', '2026-12-20T09:00:00+05:00', 2_000_000)
+    monkeypatch.setattr(store, 'FRESH_FILES', 101)
+    assert newest in [row['path'] for row in search_function(old)('Harbor kiosk Twilio porting status', '', 8)['results']]
+
+
+@pytest.mark.parametrize('query,body', [('invoice 1042', '# Invoice no. 1042 sent'), ('status of v0.2.14', '# Release v0.2.14 is out')])
+def test_a_long_number_and_a_version_are_found_as_they_are(brain, query, body):
+    for i in range(5):
+        note(f'near{i}', f'# Invoice 104{i + 5} sent, v0.2.2{i}', f'2026-12-1{i}T09:00:00+05:00', 2_000_000 + i)
+    note('asked', body, '2026-12-01T09:00:00+05:00', 1_000_000)
+    assert 'asked' in recent(query)
+
+
+def test_a_question_without_a_subject_still_finds_files(brain):
+    note('today', '# Done today', '2026-12-20T09:00:00+05:00', 1_000_000)
+    assert recent('what was done today') == ['today']
+
+
+def test_the_slot_is_chosen_from_all_files_read(brain):
+    known = [note(f'Harbor kiosk phone number {i}', '# Harbor kiosk phone number', '2026-10-01T09:00:00+05:00', 1_500_000 + i) for i in range(8)]
+    for i in range(8):
+        note(f'Harbor kiosk phone number {i}', '# Harbor kiosk phone number', '2026-12-22', 1_600_000 + i, folder='02-Areas/AI-Memory/Wiki/Sources/')
+    answer = note('answer', '# Harbor kiosk phone number is 555', '2026-11-20T09:00:00+05:00', 1_400_000)
+    for i in range(5):
+        note(f'later{i}', '# Harbor kiosk phone call', f'2026-12-0{i + 1}T09:00:00+05:00', 1_800_000 + i)
+    assert answer in [row['path'] for row in search_function(known)('Harbor kiosk phone number', '', 8)['results']]
 
 
 def test_the_slot_for_an_unindexed_file_is_not_spent_on_a_list_or_a_known_note(brain):
@@ -237,6 +270,7 @@ def test_a_note_is_read_once_when_the_scan_already_has_it(brain, monkeypatch):
 def test_a_date_may_carry_a_comment(brain):
     assert store.note_date(note('plan', '# Harbor', 'date: 2026-11-02 # planned', 1_000_000)) == '2026-11-02'
     assert store._written('a.md', '---\ndate: 2026-11-02\n---extra\n') == (None, None)
+    assert store._written('a.md', '---\n---\nbody\ndate: 2026-11-02\n\n---\n') == (None, None)
 
 
 def test_every_file_match_follows_the_same_word_rule(brain):
@@ -247,5 +281,27 @@ def test_every_file_match_follows_the_same_word_rule(brain):
     assert [row['path'] for row in store.fresh_search('HighLevel sync')] == [crm]
 
 
+@pytest.mark.parametrize('line', ['date:' + ' ' * 200_000 + "x'", "date: '" + ' ' * 200_000, 'date: 2026-11-02' + ' ' * 200_000 + 'x'],
+                         ids=['open', 'quoted', 'trailing'])
+def test_a_long_date_line_is_refused_at_once(line):
+    started = time.monotonic()
+    assert store._written('a.md', f'---\n{line}\n---\n') == (None, None) and time.monotonic() - started < 1
+
+
 def test_a_question_is_matched_on_forty_words_at_most():
     assert len(store._subject(' '.join(a + b for a in 'bcdfghjklm' for b in 'bcdfghjklm'))) == 40
+
+
+def test_a_slow_disk_leaves_time_to_read_notes(brain, monkeypatch):
+    for i in range(50):
+        note(f'n{i:02}', '# Harbor kiosk', '2026-12-02T09:00:00+05:00', 1_000_000 + i)
+    clock = [0.0]; real = os.lstat
+
+    def slow(path, *args, **options):
+        if str(path).endswith('.md'):
+            clock[0] += .25
+        return real(path, *args, **options)
+    monkeypatch.setattr(store.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(store.os, 'lstat', slow)
+    result = store.fresh_search('Harbor kiosk', 15)
+    assert result and result.scope['reason'] == 'fresh_search_time_limit' and clock[0] < 11
