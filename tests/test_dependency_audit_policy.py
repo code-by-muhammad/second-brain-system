@@ -145,8 +145,10 @@ def test_real_policy_source_bindings_and_only_the_pillow_exception(system,system
 def test_nothing_outside_pillow_uses_the_affected_module():
     """The ground of the Pillow exception, read from the packages installed on this platform."""
     from importlib.metadata import distributions
-    users={path.as_posix() for item in distributions() if item.metadata['Name'].lower()!='pillow' for path in item.files or []
-           if path.suffix=='.py' and path.locate().is_file() and b'ImageMath' in path.locate().read_bytes()}
+    others=[item for item in distributions() if item.metadata['Name'].lower()!='pillow']
+    assert others and all(item.files is not None for item in others),'A package without a file list cannot be checked.'
+    users={path.as_posix() for item in others for path in item.files if path.suffix=='.py' and path.locate().is_file()
+           and re.search(rb'ImageMath|_imagingmath',path.locate().read_bytes())}
     assert not users
     product=[*(audit.ROOT/'app').glob('*.py'),*audit.ROOT.glob('*.py')]
     assert product and not any(re.search(rb'\bPIL\b|ImageMath',path.read_bytes()) for path in product)

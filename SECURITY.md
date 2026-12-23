@@ -16,7 +16,7 @@ LiteLLM is deliberately excluded with uv's `exclude-dependencies`; uv 0.9.16 or 
 
 ## One advisory exception until 23 January 2027
 
-**GHSA-rr9w-vmjp-9cg9** (CVE-2026-137940, medium) was published on 22 December 2026 against Pillow 13.0.0 and earlier, and no fixed release existed on 24 December. A division by -1 in `PIL.ImageMath` can crash the process. Basic Memory and FastEmbed need Pillow; the product only pins its version. No product module imports it, and no other locked package refers to `ImageMath`; a regression test reads the installed packages on every CI platform to keep that true. The four host profiles therefore excuse this one advisory for this one version until 23 January 2027. Replace the exception with the fixed Pillow as soon as it is released; after that date the audit fails again.
+**GHSA-rr9w-vmjp-9cg9** (CVE-2026-137940, medium) was published on 22 December 2026 against Pillow 13.0.0 and earlier, and no fixed release existed on 24 December. A division by -1 in `PIL.ImageMath` can crash the process. Basic Memory and FastEmbed need Pillow; the product only pins its version. No product module imports it, and no other locked package refers to `ImageMath`; a regression test reads the installed packages on Windows and Linux to keep that true. The tests do not run on macOS, so the wheels that only macOS installs were searched by hand on 24 December. The four host profiles therefore excuse this one advisory for this one version until 23 January 2027. Replace the exception with the fixed Pillow as soon as it is released; after that date the audit fails again.
 
 ## The FastMCP exception, removed in v0.2.6
 

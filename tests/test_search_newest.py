@@ -23,7 +23,8 @@ def search_function(indexed, english=()):
 
     async def search_notes(**request):
         paths = english if request['query'].startswith('english') else indexed
-        return {'results': [{'file_path': path, 'title': path, 'score': 1.0} for path in paths][:request['page_size']]}
+        return {'results': [{'file_path': path, 'title': path, 'score': 1.0, 'content': (store.VAULT / path).read_text(encoding='utf-8')
+                             if (store.VAULT / path).exists() else ''} for path in paths][:request['page_size']]}
 
     scope = {'store': store, 'json': json, 'search_notes': search_notes, 'zip_longest': zip_longest}
     exec(compile(ast.Module([node], []), str(SERVER), 'exec'), scope)
@@ -131,7 +132,7 @@ def test_a_short_name_counts_and_a_word_inside_another_does_not(brain):
     assert recent('current status of QA') == ['qa'] and recent('cat') == ['cat']
 
 
-@pytest.mark.parametrize('said', ['', 'date: 2026-02-31', 'date: 4 March 2026', 'date: 2026-11-02-draft', "date: '2999-01-01'", 'created: 2026-11-01'])
+@pytest.mark.parametrize('said', ['', 'date: 2026-02-31', 'date: 4 March 2026', 'date: 2026-11-02-draft', "date: '2026-11-02", 'date: 2026-11-02"draft', "date: '2999-01-01'", 'created: 2026-11-01'])
 def test_a_note_without_a_usable_date_has_none_and_is_never_the_newest(brain, said):
     dated = note('dated', '# Harbor kiosk', '2026-11-02T09:00:00+05:00', 1_000_000)
     bare = note('bare', '# Harbor kiosk', said, 4_000_000_000)
@@ -197,3 +198,54 @@ def test_the_best_match_the_index_does_not_know_is_added(brain):
     answer = search_function(old)('Harbor kiosk phone number', '', 15)['results']
     assert best in [row['path'] for row in answer] and set(old) <= {row['path'] for row in answer}
     assert all('fusion_score' in row for row in answer)
+
+
+@pytest.mark.parametrize('query', ['status of PR 21', 'what is left on PR #21'])
+def test_a_number_belongs_to_the_word_before_it(brain, query):
+    """Every note of the 21st has '21' in its date."""
+    for i in range(6):
+        note(f'bakery{i}', '# Bakery PR opened', f'2026-12-21T0{i}:00:00+05:00', 2_000_000 + i)
+    note('review', '# PR #21 review round', '2026-12-03T09:00:00+05:00', 1_000_000)
+    assert recent(query)[-1] == 'review'
+    assert recent('PR 21 review') == ['review'] and recent('status of 21') == []
+
+
+def test_a_subject_with_only_old_notes_does_not_get_new_notes_of_others(brain, monkeypatch):
+    zephyr = note('zephyr', '# Zephyr invoice', '2026-10-01T09:00:00+05:00', 1_000)
+    others = [note(f'other{i}', '# Invoice of another client', f'2026-12-0{i + 1}T09:00:00+05:00', 2_000_000 + i) for i in range(5)]
+    monkeypatch.setattr(store, 'FRESH_FILES', 5)
+    paths = [row['path'] for row in search_function([zephyr])('Zephyr invoice status', '', 1)['results']]
+    assert paths[0] == zephyr and len(set(paths) & set(others)) <= 1
+
+
+def test_the_slot_for_an_unindexed_file_is_not_spent_on_a_list_or_a_known_note(brain):
+    old = history(15)
+    note('Log', '# Harbor kiosk phone number', '2026-12-22', 3_000_000, folder='02-Areas/AI-Memory/Wiki/')
+    answer = note('answer', '# Harbor kiosk phone number is 555', '2026-11-20T09:00:00+05:00', 1_900_000)
+    for i in range(6):
+        note(f'later{i}', '# Harbor kiosk phone call', f'2026-12-0{i + 1}T09:00:00+05:00', 1_800_000 + i)
+    assert answer in [row['path'] for row in search_function(old)('Harbor kiosk phone number', '', 8)['results']]
+
+
+def test_a_note_is_read_once_when_the_scan_already_has_it(brain, monkeypatch):
+    old = history(5); reads = []; whole = store._note_bytes
+    monkeypatch.setattr(store, '_note_bytes', lambda path: reads.append(path) or whole(path))
+    search_function(old)('Harbor kiosk', '', 8)
+    assert len(reads) == len(old)
+
+
+def test_a_date_may_carry_a_comment(brain):
+    assert store.note_date(note('plan', '# Harbor', 'date: 2026-11-02 # planned', 1_000_000)) == '2026-11-02'
+    assert store._written('a.md', '---\ndate: 2026-11-02\n---extra\n') == (None, None)
+
+
+def test_every_file_match_follows_the_same_word_rule(brain):
+    """'cat' is not in 'education', but 'HighLevel' is in 'GoHighLevel'."""
+    note('Education policy', '# Education', '2026-12-10T09:00:00+05:00', 2_000_000)
+    crm = note('crm', '# GoHighLevel sync', '2026-12-01T09:00:00+05:00', 1_000_000)
+    assert store.fresh_search('cat status') == []
+    assert [row['path'] for row in store.fresh_search('HighLevel sync')] == [crm]
+
+
+def test_a_question_is_matched_on_forty_words_at_most():
+    assert len(store._subject(' '.join(a + b for a in 'bcdfghjklm' for b in 'bcdfghjklm'))) == 40
