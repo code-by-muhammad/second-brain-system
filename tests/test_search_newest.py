@@ -155,7 +155,8 @@ def test_a_short_name_counts_and_a_word_inside_another_does_not(brain):
 
 @pytest.mark.parametrize('said', ['', 'date: 2026-02-31', 'date: 4 March 2026', 'date: 2026-11-02-draft', "date: '2026-11-02", 'date: 2026-11-02"draft', 'date: 2026-11-02#archive', 'date: 2026-11-02X23:59:59', "date: '2999-01-01'", 'created: 2026-11-01',
                                   'date: 2026-11-02\n  draft', 'date: 2026-11-02\n\n  draft', "date: 2026-11-02\ndate: 'unknown'", 'date: 2026-11-02T23:59:59+05:99', 'date: 2026-11-02T23:59:59+15:00',
-                                  'date:2026-11-02', 'date: 2026-11-02\n"date": unknown', 'date: 2026-11-02\n# planned\n  draft'])
+                                  'date:2026-11-02', 'date: 2026-11-02\n"date": unknown', 'date: 2026-11-02\n# planned\n  draft',
+                                  '\'"date"\': 2026-11-02', '" date ": 2026-11-02', '"date: 2026-11-02'])
 def test_a_note_without_a_usable_date_has_none_and_is_never_the_newest(brain, said):
     dated = note('dated', '# Harbor kiosk', '2026-11-02T09:00:00+05:00', 1_000_000)
     bare = note('bare', '# Harbor kiosk', said, 4_000_000_000)
@@ -260,6 +261,20 @@ def test_a_domain_or_file_name_finds_its_subject(brain, query, name):
     assert recent(query) == [name]
 
 
+@pytest.mark.parametrize('query,body', [('current status of Acme', 'AcmeHQ moved'), ('Acme', 'acmecorp'), ('tax status', 'Taxes were filed'), ('VPS status', 'VPS2 rebooted'),
+                                        ('GPT', 'GPT5'), ('CRM', 'myCRM2'), ('PR status', 'PR21 merged'), ('plan', 'Planning'), ('box', 'Boxes'), ('invoice 1042', 'INV1042'),
+                                        ('ticket 4821', 'JIRA4821'), ('2026 status', 'Goals for 2026 agreed')])
+def test_a_short_word_or_number_is_found_where_a_word_starts(brain, query, body):
+    note('new', f'# {body}', '2026-12-20T09:00:00+05:00', 2_000_000)
+    assert recent(query) == ['new']
+
+
+@pytest.mark.parametrize('query,body', [('cat', 'Education'), ('port status', 'Report'), ('PR status', 'Product price'), ('invoice 1042', '21042 and a1042f'), ('PR 21', 'Issue 212 on 2026-12-21')])
+def test_a_short_word_or_number_inside_another_is_not_found(brain, query, body):
+    note('other', f'# {body}', '2026-12-20T09:00:00+05:00', 2_000_000)
+    assert recent(query) == []
+
+
 def test_a_short_version_does_not_match_a_longer_one(brain):
     for i in (10, 14, 19):
         note(f'long{i}', f'# Release v0.2.{i}', '2026-12-10T09:00:00+05:00', 2_000_000 + i)
@@ -310,8 +325,22 @@ def test_a_newer_index_hit_keeps_its_place(brain):
 def test_the_ending_of_a_domain_is_not_a_subject(brain):
     note('site', '# Acme site is live', '2026-12-01T09:00:00+05:00', 1_000_000)
     for i in range(3):
-        note(f'blog{i}', '# Other blog on example.com', '2026-12-10T09:00:00+05:00', 2_000_000 + i)
-    assert recent('current status of acme.com') == ['site']
+        note(f'blog{i}', '# Other blog on https://www.example.com and example.org', '2026-12-10T09:00:00+05:00', 2_000_000 + i)
+    for query in ('current status of acme.com', 'https://www.acme.com', 'is acme.org live'):
+        assert recent(query)[0] == 'site', query
+    note('http', '# HTTP is enabled', '2026-12-12T09:00:00+05:00', 1_000_000)
+    assert recent('HTTP gateway status')[0] == 'http'
+
+
+def test_an_index_hit_that_cannot_be_read_counts_as_a_file(brain, monkeypatch):
+    broken = note('broken', '# Harbor kiosk', '2026-12-01T09:00:00+05:00', 3_000_000)
+    (store.VAULT / broken).write_bytes(b'\xff'); os.utime(store.VAULT / broken, (1, 1))
+    for i in range(5):
+        note(f'new{i}', '# Harbor kiosk went live', '2026-12-20T09:00:00+05:00', 2_000_000 + i)
+    reads = []; whole = store._note_bytes
+    monkeypatch.setattr(store, 'FRESH_FILES', 3)
+    monkeypatch.setattr(store, '_note_bytes', lambda path: reads.append(path.stem) or whole(path))
+    assert store.fresh_search('Harbor kiosk', 6, [broken]).scope['files_examined'] == 3 and reads == ['broken', 'new4', 'new3']
 
 
 def test_the_dates_of_index_hits_are_read_first_and_inside_the_limits(brain, monkeypatch):
@@ -342,6 +371,7 @@ def test_a_note_with_two_thirds_of_the_words_is_on_the_subject(brain, query):
 
 def test_a_date_may_carry_a_comment(brain):
     assert date_of(note('plan', '# Harbor', 'date: 2026-11-02 # planned', 1_000_000)) == '2026-11-02'
+    assert store._written('a.md', '---\ndate: 2026-11-02 # ' + 'a' * 300 + '\n---\n')[1] == '2026-11-02'
     assert store._written('a.md', '---\ncaptured_at: 2026-12-01\n  # c\ndate: 2026-10-01\n---\n')[1] == '2026-12-01'
     assert store._written('a.md', '---\ndate: 2026-11-02\n---extra\n') == (None, None)
     assert store._written('a.md', '---\n---\nbody\ndate: 2026-11-02\n\n---\n') == (None, None)

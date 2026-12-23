@@ -12,9 +12,9 @@ Basic Memory stays pinned to **0.23.2** and no dependency changes. See the [v0.2
 
 `brain_search` ranked by wording only. A subject with hundreds of notes answered from the best worded one, often weeks old, and results carried no written date. The file scan that was meant to catch new notes read the vault in folder order and stopped at 10 seconds or 10,000 files, so it also cost most of the time of a search.
 
-- The scan reads up to 3,000 files: the index hits, for their dates, then the most recently changed files, newest first. The limits stay 10 seconds and 64 MiB, checked before each file. The index still covers every note, and the scan no longer changes which index hits are returned or their order.
+- The scan reads up to 3,000 files: the index hits, for their dates, then the most recently changed files, newest first. The limits stay 10 seconds and 64 MiB, checked before each file. The index still covers every note, and the scan no longer changes which index hits fill `limit` or their order.
 - Up to six notes are added on top of `limit`: up to five of the newest on the subject, and the best worded note the scan found that the index did not return, because it may not have it yet. Daily notes, the pages under `Maps/` and wiki pages are never among them.
-- Each result has a `date`: what the note's `captured_at`, `updated_at` or `date` says. It is `null` when the note gives no past date in ISO form, such as `2026-12-24`, when a limit is reached before the note is read, and for wiki pages, which only say when they were compiled. A file time is never shown as a date.
+- Each result has a `date`: what the note's `captured_at`, `updated_at` or `date` says. It is read from a plain line such as `date: 2026-12-24`, with or without a time. It is `null` when the front matter has no such line with a past date, when a limit is reached before the note is read, and for wiki pages, which only say when they were compiled. A file time is never shown as a date.
 
 On a copy of a real index with 11,672 notes, 12 questions about current state found the newest note 11 times instead of 4. Ten further questions found it 10 times; they were used once to choose between two matching rules, so they are not an independent test. Four of five questions about an old fact still found it in `results`, against five before. A search usually took 6 to 11 seconds instead of 12 to 16.
 
@@ -40,7 +40,7 @@ An installed v0.2.16, v0.2.17 or v0.2.18 app qualifies through its own retained,
 
 - The newest notes come from the most recently changed files. On a device that has just cloned the notes, all files are equally new and the scan may miss them; the index does not.
 - An older note that only the previous file scan ranked can now sit in `fresh_file_matches` and not in `results`.
-- "On the subject" is judged by shared words. It can miss a newest note that names the subject differently, or add up to five newer notes that share only its commoner words, such as other invoices or other pull requests. They never replace an index hit. Read the note before you rely on it. A query in another language or script still needs `english_query`.
+- "On the subject" is judged by shared words. It can miss a newest note that names the subject differently, or add up to five newer notes that share only its commoner words, such as other invoices or other pull requests. They never replace an index hit. The scan does not find a word of up to four letters inside a longer one, such as `app` in `webapp`. Read the note before you rely on it. A query in another language or script still needs `english_query`.
 - Daily notes, the pages under `Maps/` and wiki pages are never added on top of `limit`. Search still finds them.
 - The v0.2.18 limits still apply: relations repeat once per pending refresh marker, observations come back in id order, and running `bm` or `basic-memory` directly uses the unpatched library.
 - The memory limit applies on Windows only.

@@ -298,7 +298,7 @@ _WIKI = '02-Areas/AI-Memory/Wiki/'
 _LISTS = ('05-Daily/','Maps/',_WIKI)
 # Words that ask about the present or carry no subject.
 _ASK = set('the and for with was were where what which how does this that from about built project of to in on is a an it or at by be do my we are '
-           'status current currently latest update updates updated recent newest now today progress state done com www http https md'.split())
+           'status current currently latest update updates updated recent newest now today progress state done'.split())
 
 class FreshMatches(list):
     """Best worded matches, plus the notes to add to an index answer, the dates read and the coverage of the bounded scan."""
@@ -309,12 +309,14 @@ def _written(rel,text):
     head=re.match(r'---[ \t]*\n(.*?)^---[ \t]*$',text,re.S|re.M)
     if not head or rel.startswith(_WIKI):return None,None
     said={};key=''
+    def plain(part):
+        part=part.strip()
+        return part[1:-1] if len(part)>1 and part[0]==part[-1] and part[0] in '\'"' else part
     for line in head[1].split('\n'):
         if not line.strip() or line.lstrip()[0]=='#':continue
         # An indented line goes on with the value above it, so that value is not a plain date.
         if line[0] in ' \t':said.pop(key,None);continue
-        key,_,value=(line+' ').partition(': ');key=key.strip('\'" ');value=re.split(r'\s#',value)[0].strip() if len(value)<=100 else ''
-        if len(value)>1 and value[0]==value[-1] and value[0] in '\'"':value=value[1:-1]
+        key,_,value=(line+' ').partition(': ');key=plain(key);value=plain(re.split(r'\s#',value,maxsplit=1)[0])
         # The last of two equal keys counts, as in YAML.
         said[key]=value if re.fullmatch(r'\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d[\d:.]*(?:Z|[+-](?:0\d|1[0-4]):?[0-5]\d)?)?',value) else ''
     for key in ('captured_at','updated_at','date'):
@@ -335,21 +337,24 @@ def _scannable(path):
 def _plain(raw):return raw.decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
 
 def _subject(query,skip=_ASK):
-    """A pattern for each word that can name the subject. A short word must stand alone, so 'cat' is not found in
-    'education', but it can be a part of a name such as 'AcmeCorp'. A short number or a year needs the word before it, so
-    'PR 21' is not found in the date of every note of the 21st. A version matches only itself. At most 40 words, which
-    keeps a long question over large notes inside the time limit."""
-    words={};before=''
-    for term in re.findall(r'v?\d+(?:\.\d+)+\w*|\w+',query.lower()):
-        bound=bool(re.fullmatch(r'\d\d?|(?:19|20)\d\d',term));name=before if bound else term
+    """A pattern for each word that can name the subject. A short word is found where a word starts, also inside a name
+    such as 'myAcmeCorp', so 'cat' is not found in 'education'; one of two letters needs the end too. A short number or a
+    year needs the word before it, so 'PR 21' is not found in the date of every note of the 21st. A version does not match
+    a longer number. At most 40 words, which keeps a long question over large notes inside the time limit."""
+    words={};before='';start=r'(?:(?<![^\W_])|(?<=[a-z])(?=[A-Z]))'
+    # The parts of an address that every address has are not a subject.
+    text=re.sub(r'\bhttps?://(?:www\.)?|\.(?:com|org|net|md)\b',' ',query.lower())
+    for term in re.findall(r'v?\d+(?:\.\d+)+\w*|\w+',text):
+        bound=bool(re.fullmatch(r'\d\d?|(?:19|20)\d\d' if skip else r'\d\d?',term));name=before if bound else term
         if len(name)>1 and name not in skip and len(words)<40:
             base=term[:-1] if term.endswith('s') and len(term)>4 else term;lead=re.escape(before)+r'[\W_]{0,3}' if bound else ''
             pattern=f'(?i:{lead}{re.escape(base)}s?)'
             if '.' in term:
                 base=term.lstrip('v');pattern=rf'(?<![^\W_])(?<!\d\.)(?i:v?{re.escape(base)})(?![^\W_])(?!\.\d)'
-            # Scripts without spaces between words have no word ends to look for.
-            elif term.isdigit() or len(base)<5 and base.isascii():
-                pattern=rf'(?:(?<![^\W_])|(?<=[a-z])(?=[A-Z])){pattern}(?:(?![^\W_])|(?=[A-Z][a-z]))'
+            elif term.isdigit():pattern=(start if bound else r'(?<![\da-z])')+pattern+r'(?![\da-z])'
+            # Scripts without spaces between words have no word starts to look for.
+            elif len(base)<5 and base.isascii():
+                pattern=start+pattern+('' if len(base)>2 else r'(?:(?![^\W_])|(?=\d|[A-Z][a-z]))')
             words[lead+term]=(base,re.compile(pattern))
         before=term
     return words
@@ -404,7 +409,8 @@ def fresh_search(query:str,limit:int=6,indexed=()):
     try:
       # First the index hits, for their dates. Only the scanned files decide what is newest on the subject.
       for rel in indexed:
-        try:known[VAULT/rel]=read(VAULT/rel);files+=1
+        files+=1
+        try:known[VAULT/rel]=read(VAULT/rel)
         except WalkLimit:raise
         except (OSError,ValueError,UnicodeError):continue
       for p in paths():
@@ -429,5 +435,5 @@ def fresh_search(query:str,limit:int=6,indexed=()):
     return FreshMatches(best[:max(1,min(limit,15))],
         {'status':'partial' if reason or skipped else 'complete within Markdown file scope','reason':reason,
          'files_examined':min(files,FRESH_FILES),'bytes_read':total,'skipped':skipped,
-         'scope':f'newest visible regular .md files; linked directories and names starting with a dot excluded; 10 seconds/{FRESH_FILES} files/64 MiB; ranking is lexical'},
+         'scope':f'newest regular .md files; linked directories and names starting with a dot excluded; 10 seconds/{FRESH_FILES} files/64 MiB; ranking is lexical'},
         [*_newest(rows,words,files),*([unindexed] if unindexed else [])],dates)

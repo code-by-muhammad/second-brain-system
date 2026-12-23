@@ -99,7 +99,8 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
     ranked=sorted(fused.values(),key=lambda h:-h['fusion_score'])[:limit]
     fresh=store.fresh_search(english_query or query,limit,fused)
     # On top of the limit: the newest notes on the subject, so an old answer does not hide a newer one, and the best
-    # worded note the index did not return. The index hits keep their order. Other files only fill what the index left open.
+    # worded note the index did not return. The index hits inside the limit keep their order. Other files only
+    # fill what the index left open.
     kept={hit['path'] for hit in ranked}
     combined={hit['path']:hit for pair in zip_longest(ranked,[hit for hit in fresh.added if hit['path'] not in kept]) for hit in pair if hit}
     for hit in fresh:
