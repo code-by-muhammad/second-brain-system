@@ -293,73 +293,109 @@ def update_current(path:str,title:str,content:str,source_paths:list[str],expecte
 # A search reads this many of the newest files itself; the index covers every note. Reading the whole vault took
 # 12 to 16 seconds a search on 24 Dec 2026, and past a limit it dropped notes by folder order, not by age.
 FRESH_FILES = 3000
-# These pages name every subject, so they are never the newest note on one.
-_LISTS = ('05-Daily/','02-Areas/AI-Memory/Wiki/Index.md','02-Areas/AI-Memory/Wiki/Log.md','02-Areas/AI-Memory/Wiki/Log-Archives/')
+_WIKI = '02-Areas/AI-Memory/Wiki/'
+# These pages name many subjects or carry the time they were compiled, so they are never the newest note on one.
+_LISTS = ('05-Daily/','Maps/',_WIKI)
+# Words that ask about the present or carry no subject.
+_ASK = set('the and for with was were where what which how does this that from about built project of to in on is a an it or at by be do my we are '
+           'status current currently latest update updates updated recent newest now today progress state done'.split())
 
 class FreshMatches(list):
     """Best worded matches, plus the newest notes on the subject and the coverage of the bounded file scan."""
     def __init__(self,rows,scope,recent=()):super().__init__(rows);self.scope=scope;self.recent=list(recent)
 
-def _written(text,modified):
-    """When the note says it was written. A file time is only when this device last received the file."""
-    end=text.find('\n---',3) if text.startswith('---\n') else -1
-    said=dict(re.findall(r"(?m)^(captured_at|updated_at|date): *['\"]?(\d{4}-\d\d-\d\d[T\d:+-]*)",text[:max(end,0)]))
-    dates=[said[key] for key in ('captured_at','updated_at','date') if said.get(key,'9')<=stamp()]
-    return dates[0] if dates else datetime.fromtimestamp(modified,TZ).isoformat(timespec='seconds')
+def _written(rel,text):
+    """The date a note says it was written, as a moment and as text. A file time only says when this device received it."""
+    end=text.find('\n---',3) if text.startswith('---\n') and not rel.startswith(_WIKI) else -1
+    said=dict(re.findall(r"(?m)^(captured_at|updated_at|date): *['\"]?([^'\"\n]+)",text[:max(end,0)]))
+    for key in ('captured_at','updated_at','date'):
+        try:when=datetime.fromisoformat(said.get(key,'').strip())
+        except ValueError:continue
+        if not when.tzinfo:when=when.replace(tzinfo=TZ)
+        if when<=datetime.now(TZ):return when,said[key].strip()
+    return None,None
+
+def _offline(info):return bool(getattr(info,'st_file_attributes',0)&(0x1000|0x40000|0x400000))
+
+def _scannable(path):
+    """File facts of an enumerated note, checked before it is opened."""
+    _safe_discovered_path(path);info=path.stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size>NOTE_LIMIT or _offline(info):raise ValueError('Not a regular local note.')
+    return info
+
+def _plain(raw):return raw.decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
 
 def note_date(relative:str):
-    try:p=safe_path(relative);return _written(_note_bytes(p).decode('utf-8-sig').replace('\r\n','\n'),p.stat().st_mtime)
+    try:_scannable(VAULT/relative);return _written(relative,_plain(_note_bytes(VAULT/relative)))[1]
     except (OSError,ValueError):return None
+
+def _word(term):
+    """Match a whole short word, or the start of a longer one, so 'cat' is not found in 'education'."""
+    base=term[:-1] if term.endswith('s') and len(term)>4 else term
+    return re.compile(r'(?<![^\W_])'+re.escape(base)+('' if len(base)>4 else r's?(?![^\W_])'))
+
+def _newest(rows,words,files):
+    """The newest dated notes on the subject. rows: (note, its date, the query words it has)."""
+    seen={word:sum(word in has for _,_,has in rows) for word in words};picked=[]
+    # Rarer words name the subject. The first rule suits a long question; the second needs its rarest words. Chosen on
+    # 22 real questions, 24 Dec 2026: each rule alone missed notes that the other found.
+    for power,share,most in ((1,.35,3),(2,.5,2)):
+        weight={word:math.log(1+files/(1+count))**power for word,count in seen.items() if count}
+        on=[(when,row) for row,when,has in rows if when and has and not row['path'].startswith(_LISTS)
+            and sum(weight[word] for word in has)>=share*sum(weight.values())]
+        picked+=sorted(on,key=lambda item:item[0],reverse=True)[:most]
+    return [row for _,row in sorted({row['path']:(when,row) for when,row in picked}.values(),key=lambda item:item[0],reverse=True)]
 
 
 def fresh_search(query:str,limit:int=6):
     clean_text(query,1000)
     stop={'the','and','for','with','was','were','where','what','which','how','does','this','that','from','about','built','project'}
     terms=[t for t in re.findall(r'[\w]+',query.lower()) if len(t)>2 and t not in stop]
-    found=[];shared=[];started=time.monotonic();files=0;total=0;skipped=0;reason=None
-    def check():
-        if time.monotonic()-started>=10:raise WalkLimit('fresh_search_time_limit')
+    words={t:_word(t) for t in re.findall(r'[\w]+',query.lower()) if len(t)>1 and t not in _ASK}
+    found=[];rows=[];started=time.monotonic();files=0;total=0;skipped=0;reason=None
+    def check(seconds=10):
+        if time.monotonic()-started>=seconds:raise WalkLimit('fresh_search_time_limit')
     def errors(error):
         nonlocal skipped
         skipped+=1
     def paths():
-        nonlocal skipped
+        nonlocal skipped,reason
         newest=[]
-        for directory,dirs,names in walk(VAULT,check=check,onerror=errors,max_entries=100_000,max_path_bytes=16*1024*1024):
-            parent=Path(directory)
-            dirs[:]=[name for name in dirs if not name.startswith('.') and not (parent/name).is_symlink() and not os.path.isjunction(parent/name)]
-            for name in names:
-                if name.lower().endswith('.md'):
-                    try:newest.append((os.lstat(parent/name).st_mtime,parent/name))
-                    except OSError:skipped+=1
+        try:
+            # Half of the time at most, so a slow or cut walk still leaves time to read the notes it found.
+            for directory,dirs,names in walk(VAULT,check=lambda:check(5),onerror=errors,max_entries=100_000,max_path_bytes=16*1024*1024):
+                parent=Path(directory)
+                dirs[:]=[name for name in dirs if not name.startswith('.') and not (parent/name).is_symlink() and not os.path.isjunction(parent/name)]
+                for name in names:
+                    if name.lower().endswith('.md') and not name.startswith('.'):
+                        try:newest.append((os.lstat(parent/name).st_mtime,parent/name))
+                        except OSError:skipped+=1
+        except WalkLimit as error:reason=str(error)
         for _,path in sorted(newest,key=lambda item:item[0],reverse=True):yield path
     try:
       for p in paths():
         try:
             check();files+=1
             if files>FRESH_FILES:raise WalkLimit('fresh_search_file_limit')
-            rel=p.relative_to(VAULT).as_posix(); _safe_discovered_path(p)
-            info=p.stat()
-            if not stat.S_ISREG(info.st_mode) or info.st_size>NOTE_LIMIT or getattr(info,'st_file_attributes',0)&(0x1000|0x40000|0x400000):skipped+=1;continue
+            rel=p.relative_to(VAULT).as_posix();info=_scannable(p)
             if total+info.st_size>64*1024*1024:raise WalkLimit('fresh_search_byte_limit')
             raw=_note_bytes(p);total+=len(raw)
             if total>64*1024*1024:raise WalkLimit('fresh_search_byte_limit')
-            text=raw.decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n'); low=text.lower()
+            text=_plain(raw); low=text.lower()
             title=p.stem.lower()
             score=sum(1 for t in terms if t in low)+sum(5 for t in terms if t in title)
-            if score:
+            has={t for t,pattern in words.items() if pattern.search(title) or t.rstrip('s') in low and pattern.search(low)}
+            if score or has:
+                when,date=_written(rel,text)
                 line=next((i+1 for i,l in enumerate(text.splitlines()) if any(t in l.lower() for t in terms)),1)
-                found.append({'path':rel,'line':line,'matches':score,'mtime':info.st_mtime,'date':_written(text,info.st_mtime)})
-                shared.append({t for t in terms if t in low or t in title})
+                row={'path':rel,'line':line,'matches':score,'mtime':info.st_mtime,'date':date}
+                rows.append((row,when,has))
+                if score:found.append(row)
         except WalkLimit:raise
         except (OSError,ValueError,UnicodeError):skipped+=1;continue
     except WalkLimit as error:reason=str(error)
-    # A word most notes share says little about the subject, so rarer words weigh more.
-    weight={t:math.log(1+files/(1+sum(t in words for words in shared))) for t in terms}
-    subject=[row for row,words in zip(found,shared) if sum(weight[t] for t in words)>=0.4*sum(weight.values())
-             and not row['path'].startswith(_LISTS)]
     return FreshMatches(sorted(found,key=lambda x:(-x['matches'],-x['mtime']))[:max(1,min(limit,15))],
         {'status':'partial' if reason or skipped else 'complete within Markdown file scope','reason':reason,
          'files_examined':min(files,FRESH_FILES),'bytes_read':total,'skipped':skipped,
          'scope':f'newest visible regular .md files; hidden/linked directories excluded; 10 seconds/{FRESH_FILES} files/64 MiB; ranking is lexical'},
-        sorted(subject,key=lambda x:x['date'],reverse=True)[:3])
+        _newest(rows,words,files))
