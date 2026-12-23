@@ -1,6 +1,7 @@
 """Shared Basic Memory instance with a constrained file-write API."""
 from __future__ import annotations
 import asyncio, hashlib, hmac, json, os, sys
+from itertools import zip_longest
 from pathlib import Path
 import brain_settings as cfg
 ROOT=cfg.ROOT
@@ -66,7 +67,7 @@ def brain_context() -> dict:
 
 @mcp.tool(annotations={'readOnlyHint':True,'openWorldHint':False})
 async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
-    """Hybrid keyword/semantic search. Supply an English paraphrase for another language or script. Open source notes before making claims."""
+    """Hybrid keyword/semantic search. Supply an English paraphrase for another language or script. Results carry the date each note was written, and the newest notes on the subject are added to the limit. Open source notes before making claims."""
     store.clean_text(query,1000); store.clean_text(english_query,1000)
     limit=max(1,min(limit,15)); results=[]
     for q in dict.fromkeys([query,english_query]):
@@ -92,12 +93,17 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
         for rank,hit in enumerate(arm['results'],1):
             row=fused.setdefault(hit['path'],{**hit,'fusion_score':0})
             row['fusion_score']+=1/(30+rank)
+    # The file scan sees the newest files only, so it backs up the index and does not outvote it.
     for rank,hit in enumerate(fresh,1):
         row=fused.setdefault(hit['path'],{**hit,'fusion_score':0})
-        row['fusion_score']+=1/(30+rank)
-    combined=sorted(fused.values(),key=lambda h:-h['fusion_score'])[:limit]
+        row['fusion_score']+=1/(90+rank)
+    ranked=sorted(fused.values(),key=lambda h:-h['fusion_score'])[:limit]
+    # Up to three newest notes on the subject join the best worded ones in turn, on top of the limit: an old answer
+    # must not hide a newer one, and a new note must not push an answer out.
+    combined={hit['path']:hit for pair in zip_longest(ranked,fresh.recent) for hit in pair if hit}
+    combined=[{**fused.get(path,hit),'date':store.note_date(path)} for path,hit in combined.items()]
     return {'results':combined,'indexed':results,'fresh_file_matches':fresh,'fresh_file_scope':getattr(fresh,'scope',{'status':'unknown'}),
-            'guidance':'Verify current files and dates with brain_read. Newer file modification time alone does not supersede a decision.'}
+            'guidance':'Compare the dates before you say what is current; the newest note on a subject may not be listed first. Verify current files and dates with brain_read. Newer file modification time alone does not supersede a decision.'}
 
 @mcp.tool(annotations={'readOnlyHint':True,'openWorldHint':False})
 def brain_read(path:str,start_line:int=1,max_lines:int=160) -> dict:
