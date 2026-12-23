@@ -313,7 +313,7 @@ def _written(rel,text):
         part=part.strip(' \t')
         return part[1:-1] if len(part)>1 and part[0]==part[-1] and part[0] in '\'"' else part
     for line in head[1].split('\n'):
-        if not line.strip() or line.lstrip()[0]=='#':continue
+        if line.strip(' \t')[:1] in ('','#'):continue
         # An indented line goes on with the value above it, so that value is not a plain date.
         if line[0] in ' \t':said.pop(key,None);continue
         key,_,value=(line+' ').partition(': ');key=plain(key);value=plain(re.split(r'[ \t]#',value,maxsplit=1)[0])
@@ -342,19 +342,20 @@ def _subject(query,skip=_ASK):
     or a year of now needs the word before it, so 'PR 21' is not found in the date of every note of the 21st. A version
     does not match a longer number. At most 40 words, which keeps a long question over large notes inside the time limit."""
     words={};before='';start=r'(?:(?<![^\W_])|(?<=[a-z])(?=[A-Z]))'
-    end=r'(?i:e?s|[a-z]?(?:ed|ing))?(?:(?![^\W_])|(?=\d)|(?<=[a-z])(?=[A-Z])|(?=[A-Z][a-z]))'
+    end=r'(?:(?![^\W_])|(?=\d)|(?<=[a-z])(?=[A-Z])|(?=[A-Z][a-z]))'
     # The parts of an address that every address has are not a subject.
     text=re.sub(r'\bhttps?://|\bwww\.|(?<=\w)\.(?:com|org|net|md)\b',' ',query.lower())
     for term in re.findall(r'v?\d+(?:\.\d+)+\w*|\w+',text):
         bound=bool(re.fullmatch(r'\d\d?|20[23]\d' if skip else r'\d\d?',term));name=before if bound else term
         if len(name)>1 and name not in skip and len(words)<40:
-            base=term[:-1] if term.endswith('s') and len(term)>4 else term;lead=re.escape(before)+r'[\W_]{0,3}' if bound else ''
+            base=term[:-1] if len(term)>4 and term[-1]=='s'!=term[-2] else term;lead=re.escape(before)+r'[\W_]{0,3}' if bound else ''
             pattern=f'(?i:{lead}{re.escape(base)})'
             if '.' in term:
                 base=term.lstrip('v');pattern=rf'(?<![^\W_])(?<!\d\.)(?i:v?{re.escape(base)})(?![^\W_])(?!\.\d)'
             elif term.isdigit():pattern=(start if bound else r'(?<!\d)')+pattern+r'(?![\da-z])'
             # Scripts without spaces between words have no word starts to look for.
-            elif len(base)<5 and base.isascii():pattern=start+pattern+end
+            elif len(base)<5 and base.isascii():
+                pattern=start+pattern+('(?i:s)?' if len(base)<3 else '(?i:e?s|(?<=e)d|[a-z]?(?:ed|ing))?')+end
             words[lead+term]=(base,re.compile(pattern))
         before=term
     return words

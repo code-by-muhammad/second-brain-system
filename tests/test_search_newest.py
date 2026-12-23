@@ -162,7 +162,7 @@ def test_a_short_name_counts_and_a_word_inside_another_does_not(brain):
                                   'date: 2026-11-02\n  draft', 'date: 2026-11-02\n\n  draft', "date: 2026-11-02\ndate: 'unknown'", 'date: 2026-11-02T23:59:59+05:99', 'date: 2026-11-02T23:59:59+15:00',
                                   'date:2026-11-02', 'date: 2026-11-02\n"date": unknown', 'date: 2026-11-02\n# planned\n  draft',
                                   '\'"date"\': 2026-11-02', '" date ": 2026-11-02', '"date: 2026-11-02',
-                                  '\u00a0date: 2026-11-02', 'date: 2026-11-02\u00a0# archived'])
+                                  '\u00a0date: 2026-11-02', 'date: 2026-11-02\u00a0# archived', 'date: 2026-11-02\n  \u00a0# archived'])
 def test_a_note_without_a_usable_date_has_none_and_is_never_the_newest(brain, said):
     dated = note('dated', '# Harbor kiosk', '2026-11-02T09:00:00+05:00', 1_000_000)
     bare = note('bare', '# Harbor kiosk', said, 4_000_000_000)
@@ -270,13 +270,13 @@ def test_a_domain_or_file_name_finds_its_subject(brain, query, name):
 @pytest.mark.parametrize('query,body', [('current status of Acme', 'AcmeHQ moved'), ('tax status', 'Taxes were filed'), ('VPS status', 'VPS2 rebooted'),
                                         ('GPT', 'GPT5'), ('CRM', 'myCRM2'), ('PR status', 'PR21 merged'), ('plan', 'Planning'), ('box', 'Boxes'), ('invoice 1042', 'INV1042'),
                                         ('ticket 4821', 'JIRA4821'), ('2026 status', 'Goals for 2026 agreed'),
-                                        ('.NET status', '.NET 9 installed'), ('ship', 'Shipping'), ('fix', 'Fixed'), ('invoice 1042', 'inv1042.pdf was paid'), ('invoice 2041', 'INV-2041 was paid')])
+                                        ('.NET status', '.NET 9 installed'), ('ship', 'Shipping'), ('fix', 'Fixed'), ('move status', 'Moved to the new office'), ('class status', 'Classes start Monday'), ('dress order', 'Dresses arrived'), ('invoice 1042', 'inv1042.pdf was paid'), ('invoice 2041', 'INV-2041 was paid')])
 def test_a_short_word_or_number_is_found_with_an_ending_or_in_a_name(brain, query, body):
     note('new', f'# {body}', '2026-12-20T09:00:00+05:00', 2_000_000)
     assert recent(query) == ['new']
 
 
-@pytest.mark.parametrize('query,body', [('cat', 'Education'), ('cat', 'CATEGORY'), ('port status', 'Report'), ('status of the app', 'Invoice approved, webapp applied'), ('tax status', 'Taxi booked'), ('PR status', 'Product price'), ('invoice 1042', '21042 and a1042f'), ('PR 21', 'Issue 212 on 2026-12-21')])
+@pytest.mark.parametrize('query,body', [('cat', 'Education'), ('cat', 'CATEGORY'), ('port status', 'Report'), ('status of the app', 'Invoice approved, webapp applied'), ('tax status', 'Taxi booked'), ('US status', 'Used and aimed'), ('AI status', 'Aimed at May'), ('PR status', 'Product price'), ('invoice 1042', '21042 and a1042f'), ('PR 21', 'Issue 212 on 2026-12-21')])
 def test_a_short_word_or_number_inside_another_is_not_found(brain, query, body):
     note('other', f'# {body}', '2026-12-20T09:00:00+05:00', 2_000_000)
     assert recent(query) == []
