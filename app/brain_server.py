@@ -104,7 +104,7 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
     combined={hit['path']:hit for pair in zip_longest(ranked,fresh.added) for hit in pair if hit}
     for hit in fresh:
         if len(combined)<limit:combined.setdefault(hit['path'],hit)
-    combined=[{'fusion_score':0,**fused.get(path,hit),'date':fresh.dates[path] if path in fresh.dates else store.note_date(path)} for path,hit in combined.items()]
+    combined=[{'fusion_score':0,**fused.get(path,hit),'date':fresh.dates.get(path)} for path,hit in combined.items()]
     return {'results':combined,'indexed':results,'fresh_file_matches':fresh,'fresh_file_scope':getattr(fresh,'scope',{'status':'unknown'}),
             'guidance':'Compare the dates before you say what is current; the newest note on a subject may not be listed first. Verify current files and dates with brain_read. Newer file modification time alone does not supersede a decision.'}
 
