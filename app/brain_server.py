@@ -1,6 +1,7 @@
 """Shared Basic Memory instance with a constrained file-write API."""
 from __future__ import annotations
 import asyncio, hashlib, hmac, json, os, sys
+from itertools import zip_longest
 from pathlib import Path
 import brain_settings as cfg
 ROOT=cfg.ROOT
@@ -32,6 +33,10 @@ from basic_memory.mcp.server import mcp
 from basic_memory.mcp.tools.search import search_notes
 import brain_index_worker
 brain_index_worker.guard_search_refresh()  # The server indexes every changed note in this process.
+import brain_process
+# Read once, at start: reading it holds a copy of the supervisor's job handle, and a copy held while the supervisor
+# exits keeps the job's processes alive until it is closed. The limit and this process's membership cannot change.
+brain_process.SERVER_LIMIT=brain_process.memory_guard()['process_limit_bytes']
 from fastmcp.server.auth import TokenVerifier, AccessToken
 import brain_store as store
 
@@ -66,7 +71,7 @@ def brain_context() -> dict:
 
 @mcp.tool(annotations={'readOnlyHint':True,'openWorldHint':False})
 async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
-    """Hybrid keyword/semantic search. Supply an English paraphrase for another language or script. Open source notes before making claims."""
+    """Hybrid keyword/semantic search. Supply an English paraphrase for another language or script. Each result has the date its note gives, or null, and up to six more notes, mostly the newest on the subject, are added to the limit. Open source notes before making claims."""
     store.clean_text(query,1000); store.clean_text(english_query,1000)
     limit=max(1,min(limit,15)); results=[]
     for q in dict.fromkeys([query,english_query]):
@@ -86,18 +91,23 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
                             'updated_at':hit.get('updated_at'),
                             'snippet':(hit.get('matched_chunk') or hit.get('content') or '')[:950]})
         results.append({'query':q,'results':compact,'has_more':hits.get('has_more',False)})
-    fresh=store.fresh_search(english_query or query,limit)
     fused={}
     for arm in results:
         for rank,hit in enumerate(arm['results'],1):
             row=fused.setdefault(hit['path'],{**hit,'fusion_score':0})
             row['fusion_score']+=1/(30+rank)
-    for rank,hit in enumerate(fresh,1):
-        row=fused.setdefault(hit['path'],{**hit,'fusion_score':0})
-        row['fusion_score']+=1/(30+rank)
-    combined=sorted(fused.values(),key=lambda h:-h['fusion_score'])[:limit]
+    ranked=sorted(fused.values(),key=lambda h:-h['fusion_score'])[:limit]
+    fresh=store.fresh_search(english_query or query,limit,fused)
+    # On top of the limit: the newest notes on the subject, so an old answer does not hide a newer one, and the best
+    # worded note the index did not return. The index hits inside the limit keep their order. Other files only
+    # fill what the index left open.
+    kept={hit['path'] for hit in ranked}
+    combined={hit['path']:hit for pair in zip_longest(ranked,[hit for hit in fresh.added if hit['path'] not in kept]) for hit in pair if hit}
+    for hit in fresh:
+        if len(combined)<limit:combined.setdefault(hit['path'],hit)
+    combined=[{'fusion_score':0,**fused.get(path,hit),'date':fresh.dates.get(path)} for path,hit in combined.items()]
     return {'results':combined,'indexed':results,'fresh_file_matches':fresh,'fresh_file_scope':getattr(fresh,'scope',{'status':'unknown'}),
-            'guidance':'Verify current files and dates with brain_read. Newer file modification time alone does not supersede a decision.'}
+            'guidance':'Compare the dates before you say what is current; the newest note on a subject may not be listed first. Verify current files and dates with brain_read. Newer file modification time alone does not supersede a decision.'}
 
 @mcp.tool(annotations={'readOnlyHint':True,'openWorldHint':False})
 def brain_read(path:str,start_line:int=1,max_lines:int=160) -> dict:
@@ -121,6 +131,8 @@ def brain_health() -> dict:
     health={'status':'running','time':store.stamp(),'vault_exists':store.VAULT.is_dir(),
             'database_exists':(store.STATE/'memory.db').exists(),'mode':'local','version':cfg.VERSION,
             'retrieval_version':'basic-memory 0.23.2','device_id':cfg.DEVICE_ID,'device_role':cfg.ROLE}
+    import brain_process
+    health['memory_guard']=brain_process.memory_guard(brain_process.SERVER_LIMIT)
     health['current_index_coverage']={'status':'not checked','command':'brain_cli.py index status',
                                     'guidance':'Run the read-only current coverage check after imports; cached bootstrap is historical.'}
     try:
