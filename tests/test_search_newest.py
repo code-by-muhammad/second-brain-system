@@ -6,11 +6,14 @@ import json
 from itertools import zip_longest
 import os
 from pathlib import Path
+import threading
 import time
+from types import SimpleNamespace
 
 import anyio
 import pytest
 
+import brain_settings as cfg
 import brain_store as store
 
 SERVER = Path(__file__).resolve().parents[1] / 'app' / 'brain_server.py'
@@ -28,7 +31,8 @@ def search_function(indexed, english=()):
         return {'results': [{'file_path': path, 'title': path, 'score': 1.0, 'content': (store.VAULT / path).read_text(encoding='utf-8')
                              if (store.VAULT / path).exists() else ''} for path in paths][:request['page_size']]}
 
-    scope = {'store': store, 'json': json, 'search_notes': search_notes, 'zip_longest': zip_longest, 'anyio': anyio}
+    scope = {'store': store, 'json': json, 'search_notes': search_notes, 'zip_longest': zip_longest, 'anyio': anyio,
+             'threading': threading, 'cfg': cfg, 'brain_process': SimpleNamespace(read_ahead=lambda path: None)}
     exec(compile(ast.Module([node], []), str(SERVER), 'exec'), scope)
     return lambda *args: asyncio.run(scope['brain_search'](*args))
 

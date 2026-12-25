@@ -8,6 +8,7 @@ import os
 import stat
 import socket
 import sys
+import threading
 import time
 from types import SimpleNamespace
 from pathlib import Path
@@ -814,6 +815,26 @@ def answer_at_normal_priority():
     kernel=ctypes.WinDLL('kernel32');kernel.GetCurrentProcess.restype=wt.HANDLE
     # ProcessMemoryPriority, MEMORY_PRIORITY_NORMAL: pages of a low priority process leave the file cache first.
     kernel.SetProcessInformation(wt.HANDLE(kernel.GetCurrentProcess()),0,ctypes.byref(wt.ULONG(5)),4)
+
+
+_AHEAD=threading.Lock()
+
+
+def read_ahead(path):
+    """Bring a file that is read all over, such as the search index, back into Windows' file cache in one go.
+
+    Other programs push it out within minutes. The search after that got it back in small pieces, one after the other:
+    3 GB of reads and 20 to 35 seconds on a 1.7 GB index, while the same file read in order takes under one second.
+    Windows only: on macOS and Linux closing a second handle ends the locks SQLite holds on the file."""
+    if os.name!='nt' or not _AHEAD.acquire(blocking=False):return
+    try:
+        # Reading more than fits would push out what it has just brought in.
+        if psutil.virtual_memory().available<os.path.getsize(path):return
+        block=bytearray(4*1024*1024)
+        with open(path,'rb',buffering=0) as handle:
+            while handle.readinto(block):pass
+    except OSError:pass
+    finally:_AHEAD.release()
 
 
 def memory_guard(limit=None):

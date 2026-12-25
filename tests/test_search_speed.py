@@ -1,4 +1,4 @@
-"""What kept a search slow: an abandoned call that never ended, files read again, no statistics, a low priority."""
+"""What kept a search slow: an abandoned call that never ended, files read again, no statistics, a low priority, a cold file cache."""
 import ast
 from contextlib import closing
 import json
@@ -7,25 +7,28 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import threading
+from types import SimpleNamespace
 
 import anyio
 import pytest
 
 import brain_index_reconcile as reconcile
+import brain_process
 import brain_settings as cfg
 import brain_store as store
 
 APP = Path(__file__).resolve().parents[1] / 'app'
 
 
-def shipped_search(search_notes):
+def shipped_search(search_notes, read_ahead=lambda path: None):
     """brain_search with its own guard, as brain_server registers it; importing the server would start its runtime."""
     import functools
     from itertools import zip_longest
-    from types import SimpleNamespace
     tree = ast.parse((APP / 'brain_server.py').read_text(encoding='utf-8'))
     nodes = [n for n in tree.body if getattr(n, 'name', None) in ('uncancelled', 'brain_search')]
     scope = {'store': store, 'json': json, 'functools': functools, 'zip_longest': zip_longest, 'anyio': anyio,
+             'threading': threading, 'cfg': cfg, 'brain_process': SimpleNamespace(read_ahead=read_ahead),
              'search_notes': search_notes, 'mcp': SimpleNamespace(tool=lambda **_: lambda tool: tool)}
     exec(compile(ast.Module(nodes, []), 'brain_server.py', 'exec'), scope)
     return scope['brain_search']
@@ -134,3 +137,68 @@ def test_the_server_leaves_the_low_priority_of_its_task():
                            creationflags=psutil.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW)
     low, normal = (int(psutil.BELOW_NORMAL_PRIORITY_CLASS), 1), (int(psutil.NORMAL_PRIORITY_CLASS), 2)
     assert child.stdout.strip() == f'{low} {normal}', child.stderr
+
+
+def test_a_search_does_not_wait_for_the_read_ahead(brain):
+    asked, go = [], threading.Event()
+
+    async def search_notes(**_):
+        return {'results': []}
+
+    try:
+        answer = anyio.run(shipped_search(search_notes, lambda path: (asked.append(path), go.wait(30))), 'harbor kiosk')
+    finally:
+        go.set()
+    assert asked == [cfg.STATE / 'memory.db'] and answer['indexed'][0]['results'] == []
+
+
+@pytest.fixture
+def index_file(monkeypatch, tmp_path):
+    """A file of nine megabytes and the number of bytes read of it."""
+    path, read = tmp_path / 'memory.db', []
+    path.write_bytes(bytes(9 * 1024 * 1024))
+
+    def counting(*args, **kwargs):
+        handle = open(*args, **kwargs)
+
+        class Counted:
+            __enter__ = lambda self: self
+            __exit__ = lambda self, *_: handle.close()
+
+            def readinto(self, block):
+                read.append(handle.readinto(block))
+                return read[-1]
+        return Counted()
+    monkeypatch.setattr(brain_process, 'open', counting, raising=False)
+    return path, read
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='the read-ahead is for Windows')
+def test_the_read_ahead_reads_the_whole_index(index_file):
+    path, read = index_file
+    brain_process.read_ahead(path)
+    assert sum(read) == path.stat().st_size and not brain_process._AHEAD.locked()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='the read-ahead is for Windows')
+def test_the_read_ahead_leaves_a_small_computer_alone(index_file, monkeypatch):
+    path, read = index_file
+    monkeypatch.setattr(brain_process.psutil, 'virtual_memory', lambda: SimpleNamespace(available=path.stat().st_size - 1))
+    brain_process.read_ahead(path)
+    assert read == [] and not brain_process._AHEAD.locked()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='the read-ahead is for Windows')
+def test_one_read_ahead_runs_at_a_time_and_a_missing_index_is_no_error(index_file):
+    path, read = index_file
+    with brain_process._AHEAD:
+        brain_process.read_ahead(path)
+    assert read == []
+    brain_process.read_ahead(path.with_name('none.db'))
+    assert not brain_process._AHEAD.locked()
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='the locks of SQLite end with a second handle on macOS and Linux')
+def test_the_index_is_not_opened_a_second_time_on_macos_and_linux(index_file):
+    brain_process.read_ahead(index_file[0])
+    assert index_file[1] == []
