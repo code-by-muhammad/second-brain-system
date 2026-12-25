@@ -66,6 +66,7 @@ mcp.disable(components={'tool','resource','template','prompt'})
 def brain_context() -> dict:
     """Read the shared policy and concise current context at the start of every session."""
     result={'policy':mcp.instructions,'vault':str(store.VAULT),'local_time':store.stamp(),'device_role':cfg.ROLE}
+    if notice:=store.sync_notice(): result['sync_notice']=notice
     for key,path in [('context','Maps/AI-Context.md'),('profile','02-Areas/AI-Memory/Profile.md'),('wiki_index','02-Areas/AI-Memory/Wiki/Index.md')]:
         try: result[key]=store.read(path,max_lines=80)
         except FileNotFoundError: result[key]={'status':'not yet created'}
@@ -133,7 +134,9 @@ def brain_read(path:str,start_line:int=1,max_lines:int=160) -> dict:
 def brain_capture(event_id:str,title:str,outcome:str,source_app:str,source_reference:str,project:str='',
                   decisions:list[str]|None=None,next_steps:list[str]|None=None,evidence_paths:list[str]|None=None) -> dict:
     """Save an immutable milestone to the shared Inbox. Stable IDs deduplicate retries; use a new ID for a new milestone. Return a verified write receipt."""
-    return store.capture(event_id,title,outcome,source_app,source_reference,project,decisions,next_steps,evidence_paths)
+    receipt=store.capture(event_id,title,outcome,source_app,source_reference,project,decisions,next_steps,evidence_paths)
+    if notice:=store.sync_notice(): receipt['sync_notice']=notice
+    return receipt
 
 @mcp.tool(annotations={'readOnlyHint':False,'destructiveHint':False,'idempotentHint':True,'openWorldHint':False})
 def brain_update_current(path:str,title:str,content:str,source_paths:list[str],expected_sha256:str|None=None) -> dict:

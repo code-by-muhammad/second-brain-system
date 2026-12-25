@@ -1,0 +1,83 @@
+"""Pictures, canvases and bases travel with the notes; a file that cannot travel no longer stops them."""
+import os
+
+import pytest
+
+import brain_git
+from test_sync import git, pair
+
+PICTURE = bytes(range(256)) * 8
+
+
+def put(repo, relative, content=PICTURE):
+    path = repo / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+def test_attachments_reach_the_other_device_unchanged(brain, tmp_path):
+    a, b = pair(tmp_path)
+    files = {'Attachments/Pasted image 20261225.png': PICTURE, '01-Projects/Plan.canvas': b'{"nodes":[],"edges":[]}\n',
+             '02-Areas/Open work.base': b'filters:\n  and: []\n', '03-Resources/Book.PDF': b'%PDF-1.7\n' + PICTURE}
+    for relative, content in files.items():
+        put(a, relative, content)
+    assert brain_git.sync(a) == 'synced'
+    assert brain_git.sync(b) == 'synced'
+    assert {relative: (b / relative).read_bytes() for relative in files} == files
+
+
+@pytest.mark.parametrize('relative, content, reason', [
+    ('01-Projects/Tool.exe', PICTURE, 'file type'), ('New folder/Picture.png', PICTURE, 'outside the shared folders'),
+    ('Untitled.md', b'A note outside the shared folders.\n', 'outside the shared folders'),
+    ('Attachments/Large.png', b'x' * 3001, 'too large'),
+    ('01-Projects/Keys.canvas', ('{"text":"ghp_' + 'a' * 24 + '"}').encode(), 'possible credential')])
+def test_a_file_that_cannot_travel_stays_and_the_notes_go_on(brain, tmp_path, monkeypatch, relative, content, reason):
+    monkeypatch.setattr(brain_git, 'ATTACHMENT_BYTES', 3000)
+    a, b = pair(tmp_path)
+    kept = put(a, relative, content)
+    put(a, '00-Inbox/Note.md', b'A new note.\n')
+    put(b, '00-Inbox/Other.md', b'A note from the other device.\n')
+    outcome = brain_git.sync(a)
+    assert outcome.startswith('synced; 1 file stays on this device only: ') and reason in outcome and 'ghp_' not in outcome
+    assert brain_git.sync(b) == 'synced' and (b / '00-Inbox/Note.md').is_file() and not (b / relative).exists()
+    # A merge with the file still lying there.
+    assert brain_git.sync(a).startswith('synced; 1 file') and (a / '00-Inbox/Other.md').is_file()
+    assert kept.read_bytes() == content
+
+
+def test_new_attachments_go_in_portions_and_wait_for_an_unfinished_push(brain, tmp_path, monkeypatch):
+    monkeypatch.setattr(brain_git, 'ATTACHMENT_BYTES', 3000)
+    a, _ = pair(tmp_path)
+    put(a, 'Attachments/1.png'), put(a, 'Attachments/2.png')
+    assert 'follows in a later pass' in brain_git.sync(a)
+    assert git(a, 'ls-files', 'Attachments').split() == ['Attachments/1.png']
+    put(a, '01-Projects/Initial.md', b'Committed here, not pushed yet.\n')
+    git(a, 'commit', '-am', 'waiting')
+    put(a, 'Attachments/1.png', PICTURE[::-1])  # A change to a known file never waits: it would hold the merge back.
+    assert 'follows in a later pass' in brain_git.sync(a)
+    assert git(a, 'status', '--porcelain').split() == ['??', 'Attachments/2.png']
+    assert brain_git.sync(a) == 'synced'
+
+
+@pytest.mark.parametrize('relative', ['Attachments/Picture.png', '01-Projects/Initial.md'])
+def test_a_deletion_still_waits_for_a_person_and_is_named(brain, tmp_path, relative):
+    a, b = pair(tmp_path)
+    put(a, 'Attachments/Picture.png')
+    assert brain_git.sync(a) == 'synced'
+    os.unlink(a / relative)
+    before = git(a, 'rev-parse', 'HEAD')
+    assert brain_git.sync(a) == 'paused: other local changes or source deletions require review: "' + relative + '"'
+    assert git(a, 'rev-parse', 'HEAD') == before
+    assert brain_git.sync(b) == 'synced' and (b / relative).is_file()
+
+
+def test_a_linked_picture_is_not_followed(brain, tmp_path):
+    a, _ = pair(tmp_path)
+    outside = put(tmp_path, 'outside.png')
+    (a / 'Attachments').mkdir()
+    try:
+        os.symlink(outside, a / 'Attachments/Linked.png')
+    except OSError:
+        pytest.skip('this account may not make symbolic links')
+    assert '(link)' in brain_git.sync(a) and not git(a, 'ls-files', 'Attachments')

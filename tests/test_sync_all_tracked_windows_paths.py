@@ -67,10 +67,9 @@ def test_explicit_attachment_rename_commit_can_repair_old_remote(brain,tmp_path,
     assert (vault/new).read_bytes()==original==_raw(remote,'show','refs/heads/main:'+new) and not p.exists()
 
 
-def test_automatic_staging_does_not_expand_to_untracked_attachments(brain,tmp_path,monkeypatch,isolated_git):
+def test_automatic_staging_does_not_expand_to_a_folder_that_is_not_shared(brain,tmp_path,monkeypatch,isolated_git):
     vault,state,remote,note=repository(brain,tmp_path,isolated_git)
     relative='attachments/Ordinary.png';p=vault/relative;p.parent.mkdir();original=b'Harmless untracked attachment.';p.write_bytes(original)
-    remote_before=_raw(remote,'rev-parse','refs/heads/main')
-    assert g.sync()=='paused: other local changes or source deletions require review'
+    assert g.sync()=='synced; 1 file stays on this device only: "attachments/Ordinary.png" (outside the shared folders)'
     assert p.read_bytes()==original and relative.encode() not in _raw(vault,'ls-files','-z').split(b'\0')
-    assert _raw(remote,'rev-parse','refs/heads/main')==remote_before
+    assert relative.encode() not in _raw(remote,'ls-tree','-r','-z','--name-only','refs/heads/main').split(b'\0')

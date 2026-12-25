@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib, json, math, os, re, tempfile
 import time,stat
 from brain_walk import walk,WalkLimit
-from datetime import datetime
+from datetime import datetime,timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from filelock import FileLock
@@ -244,6 +244,19 @@ def _write(p:Path,text:str,kind:str,expected_sha256:str|None=None):
         # Callers may retain recovery intent; this does not authorize replay.
         if replaced: error._brain_note_replaced=True
         raise
+
+
+def sync_notice():
+    """What to tell the owner when the notes of this device have not reached the other devices for hours; else None."""
+    try:
+        status=bounded_json_file(STATE/'maintenance-status.json',1_000_000)
+        git=clean_text(status['git'],2000);since=datetime.fromisoformat(status['synced_at']);now=datetime.now(TZ)
+        # A pass that is running now has not failed yet; one that says so for an hour has.
+        if (git.startswith(('synced','off','not requested')) or now-since<timedelta(hours=3)
+                or git=='pending' and now-datetime.fromisoformat(status['at'])<timedelta(hours=1)): return None
+    except (OSError,ValueError,KeyError,TypeError,RecursionError): return None
+    return (f'Tell the owner: notes on this device have not been shared with the other devices since {since:%d %B %Y, %H:%M}. '
+            f'Saving and searching here still work. Reason: {git[:400]}')
 
 
 def capture(event_id:str,title:str,outcome:str,source_app:str,source_reference:str,

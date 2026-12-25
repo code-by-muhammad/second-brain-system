@@ -180,8 +180,19 @@ First device:
 
 An additional device for the same notes:
 
-- [ ] `gh repo clone "<ACCOUNT>/<NOTES REPO>" "<NOTES FOLDER>"` first.
+- [ ] `gh repo clone "<ACCOUNT>/<NOTES REPO>" "<NOTES FOLDER>" -- -c core.longpaths=true` first. Without that setting Windows leaves the folder empty when one note's full path is 260 characters or longer.
 - [ ] Then run the one command with `--vault "<NOTES FOLDER>" --role capture`.
+
+What is synchronized:
+
+- [ ] Notes in the shared folders, and the other files Obsidian opens: bases, canvases, pictures, PDF, sound and video, in the shared folders or in `Attachments`. One file may be 20 MB (a base, canvas or SVG 2 MB), and one pass takes 20 MB of new files, so many pictures follow over several passes.
+- [ ] Any other new file stays on the device where it is, and the notes go on. The "notes sync" line then says "synced; 1 file stays on this device only" with its name and the reason.
+- [ ] A deleted or renamed note or file stops the sync until you commit it yourself, so that a mistake does not reach the other devices. After three hours without a sync every assistant on that device tells you so and gives the reason.
+
+Restore the notes on a new computer, or check that you could:
+
+- [ ] Clone them into an empty folder with the command above. `git -C "<NOTES FOLDER>" fsck` must report no error, and the number of `.md` files must match the other device.
+- [ ] Then run the one command with `--vault "<NOTES FOLDER>"`. The search index is built again from the notes; it is not part of the repository.
 
 Rules:
 
@@ -238,7 +249,7 @@ Who writes the pages. The assistant program you choose, Claude (`claude`) or Cod
 | "wiki assistant: ...; the last wiki run needs attention" | An earlier `wiki run` stopped, for example because no assistant was chosen yet. Run `"<DEVICE PYTHON>" "<RUNTIME>/app/brain_cli.py" wiki status` to read why, fix that, then `wiki retry`, and run the command with `--check`. |
 | A `self-test` line says FAIL | The text after it is the reason. "connection" or "tools": the service is not answering; run the command with `--check` and fix what it shows first. "save": the notes folder cannot be written. "search" alone: the note was saved and read but not found; run it once more after a minute, and if it stays, send the full output to the maintainer of this software. |
 | "notes sync: needs attention" | Read the text after it. Usual causes: no network, the GitHub sign-in expired, or other uncommitted files in the notes folder. |
-| "notes sync: paused" | The text after it says what blocks the sync: a conflict between two devices, files you staged yourself, or other uncommitted files. Nothing is lost. Clear that in the notes folder with Git and the sync resumes. |
+| "notes sync: paused" | The text after it says what blocks the sync: a conflict between two devices, files you staged yourself, or a deleted or renamed note. Nothing is lost. Clear that in the notes folder with Git and the sync resumes. |
 | After a restart the service is not running | Mac: `launchctl list | grep second-brain`. Windows: the task `SecondBrainLocalService`. Linux with systemd: `systemctl --user status second-brain.service`. Linux without systemd: `~/.config/second-brain/boot-start`, then run the command with `--check`. On a host that runs neither `~/.profile`, crontab, nor an autostart runner, the assistant command `<runtime>/bin/second-brain-mcp` runs that same boot check before it connects. |
 | "The inherited runtime directory is not this user session" or "This native backend requires Ubuntu24.04/systemd255" on v0.2.13 | Update to v0.2.19. Those refusals stay on a host whose PID 1 is systemd. A host whose PID 1 is not systemd uses the user-space service instead. |
 | "already reports version ..., but the installed runtime does not match" | This checkout is the same version as the device, and `app/` is an older build. The command changed nothing. Install it as the next version under `releases/` and run that setup. |
