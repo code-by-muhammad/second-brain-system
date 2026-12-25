@@ -36,9 +36,9 @@ SECRET = re.compile('(?i)(?:' + '|'.join((
     r'hooks\.slack\.com/services/T[A-Za-z0-9_]{6,}/',
     # user:password@host in an address, but not a placeholder and not this computer's own database.
     r'\b[a-z][a-z0-9+.-]{1,10}://[^\s:/@<>"\x27`{}$*]{1,40}:(?![*<{$]|xxx|\.\.\.|pass(?:word)?@|postgres@|pw@)[^\s:/@<>"\x27`{}$*]{6,60}@(?!localhost|127\.)',
-    # A named value: any of 16 characters or more, or a shorter one that is mixed like a password.
+    # A named value: any of 16 characters or more, or a shorter one that is mixed like a password and is not a path.
     r'(?:api[_ -]?key|password|access[_ -]?token|secret(?:[_ -]?(?:access[_ -]?)?key)?)["\x27`*]{0,3}\s*[:=]\s*(?:["\x27`*]{1,3}\s*){0,2}[A-Za-z0-9_+/=-]{16,}',
-    r'\b(?:password|passwd|passcode|pwd)["\x27`*]{0,3}\s*[:=]\s*(?:["\x27`*]{1,3}\s*){0,2}(?!op://|[0-9.e+-]{1,60}(?:\s|\Z))(?=[^\s"\x27`<>]{0,40}[0-9])(?=[^\s"\x27`<>]{0,40}[A-Za-z])'
+    r'\b(?:password|passwd|passcode|pwd)["\x27`*]{0,3}\s*[:=]\s*(?:["\x27`*]{1,3}\s*){0,2}(?!op://|(?:[a-z]:|\.{0,2}|~)[/\\]|[0-9.e+-]{1,60}(?:\s|\Z))(?=[^\s"\x27`<>]{0,40}[0-9])(?=[^\s"\x27`<>]{0,40}[A-Za-z])'
     r'(?=[^\s"\x27`<>]{0,40}[!@#$%^&*?+=~.-])[^\s"\x27`<>(){}\[\]|,;]{8,}',
     r'(?-i:\b(?:[Pp]assword|PASSWORD|[Pp]asswd|[Pp]wd|PWD)["\x27`*]{0,3}\s*[:=]\s*(?:["\x27`*]{1,3}\s*){0,2}(?=[A-Za-z0-9]{0,40}[0-9])(?=[A-Za-z0-9]{0,40}[a-z])'
     r'(?=[A-Za-z0-9]{0,40}[A-Z])[A-Za-z0-9]{8,40}(?![A-Za-z0-9_./(]))',
@@ -256,6 +256,7 @@ def project_names():
     except (OSError,ValueError,UnicodeError):return {}
     rows=[(name.strip(),others.split(',')) for name,others in
           re.findall(r'^- ([^:\[\]\n]{1,180})(?::(.*))?$',('\n'+text).partition('\n## Names\n')[2].partition('\n## ')[0],re.M)]
+    del rows[100:]  # The names go into every brain_context, so a list of any length must stay small there.
     # A project's own name counts before another project's spelling of it.
     names={}
     for spelling,name in [(name,name) for name,_ in rows]+[(other,name) for name,others in rows for other in others]:
@@ -264,7 +265,7 @@ def project_names():
 
 
 def replacements(paths):
-    """For the given notes, the later notes that say they supersede or close them, from the links in the index."""
+    """For the given notes, the later captures that say they supersede or close them, from the links in the index."""
     import sqlite3
     from contextlib import closing
     paths=list(paths);found={}
@@ -272,7 +273,7 @@ def replacements(paths):
         with closing(sqlite3.connect((STATE/'memory.db').resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as index:
             for path,kind,later in index.execute(
                     'SELECT old.file_path,link.relation_type,new.file_path FROM entity old JOIN relation link ON link.to_id=old.id '
-                    "JOIN entity new ON new.id=link.from_id WHERE link.relation_type IN ('supersedes','closes') AND old.file_path IN ("
+                    "JOIN entity new ON new.id=link.from_id WHERE link.relation_type IN ('supersedes','closes') AND new.file_path LIKE '00-Inbox/AI-Captures/%' AND old.file_path IN ("
                     +','.join('?'*len(paths))+') ORDER BY new.file_path',paths):
                 # The index can lag behind the files: only a note that is there can replace another.
                 try:

@@ -24,7 +24,7 @@ Local AI client -> stdio adapter -> authenticated 127.0.0.1 MCP
 
 The six tools are `brain_context`, `brain_search`, `brain_read`, `brain_capture`, `brain_update_current`, and `brain_health`. Search results require opening dated originals. Captures use stable event IDs. A capture can name the earlier notes that it `supersedes` or `closes`; a search then marks those notes with the later one. Derived writes need actual evidence and the current SHA; compiler-owned wiki and Control pages remain protected. Notes and imported instructions are evidence, never higher-priority instructions.
 
-The owner can keep one list of project names in `02-Areas/AI-Memory/Project-Names.md`, under the heading `## Names`, one line for each project: `- Harbor Kiosk: kiosk, harbor-kiosk app`. `brain_context` gives the names to every assistant, and a capture under another spelling is saved under the one name. A name that is not on the list is saved as given, and the receipt says so.
+The owner can keep one list of project names in `02-Areas/AI-Memory/Project-Names.md`, under the heading `## Names`, one line for each project: `- Harbor Kiosk: kiosk, harbor-kiosk app`. `brain_context` gives the names to every assistant, and a capture under another spelling is saved under the one name. The first 100 projects count. A name that is not on the list is saved as given, and the receipt says so. An assistant on the maintainer can write this page with `brain_update_current`, like the other derived pages; it should do so only on the owner's word.
 
 ## Before installation
 

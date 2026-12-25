@@ -32,7 +32,7 @@ def main():
     if hasattr(sys.stdout,'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command',choices=['health','search','read','wiki','service','index','git','selftest','eval'])
-    parser.add_argument('action',nargs='?',default='status'); parser.add_argument('--limit',type=int,default=4)
+    parser.add_argument('action',nargs='?',default='status'); parser.add_argument('--limit',type=int)
     parser.add_argument('--apply',action='store_true',help='Apply an explicitly reviewed legacy migration.')
     parser.add_argument('--requeue-unverified',action='store_true',help='Keep unverified legacy parts pending instead of claiming completion.')
     parser.add_argument('--full',action='store_true',help='With index retry, force source scan and re-embedding (costs more local CPU).')
@@ -54,6 +54,10 @@ def main():
     parser.add_argument('--hold-sha256',help='Exact private hold digest reported by git status.')
     parser.add_argument('--wait-seconds',type=int,default=30,help='Service stop admission/exit wait budget, 1–300 seconds; busy writers are preserved.')
     args=parser.parse_args()
+    if args.limit is None:
+        # The schedule spends the owner's model allowance every hour, so its number is never assumed.
+        if (args.command,args.action)==('wiki','schedule'):parser.error('wiki schedule requires --limit: 1 to 8 notes an hour, or 0 for off. wiki status shows the number in use.')
+        args.limit=4
     if args.command=='health':
         from brain_service import user_space_blocker
         result=user_space_blocker()

@@ -7,7 +7,7 @@ Six improvements to a brain that several assistants use all day. Basic Memory st
 On an owner's PC with about 11,700 notes and 201,000 indexed pieces, a search took 45 to 89 seconds. The 6 to 11 seconds in the v0.2.19 notes were measured on a copy that ran at normal priority and had no cancelled searches, so they did not hold for the installed service. Four causes, all removed:
 
 - A search that its client gave up on never ended. Cancelling it inside a database step leaves a session that does not finish closing (SQLAlchemy 2.1.4 with aiosqlite 0.22.1), and the server then kept one CPU core busy until it was restarted. Every later search took about three times as long. `brain_search` now runs to its end when its client gives up.
-- Windows Task Scheduler starts the service at a low priority for CPU, disk and memory. The server now answers at normal priority. The index and maintenance passes stay low.
+- Windows Task Scheduler starts the service at a low priority for CPU, disk and memory. The server now answers at normal priority, and indexes a changed note, one at a time, at that priority too. The repair, maintenance and wiki passes stay low.
 - SQLite had no statistics on the table of indexed pieces and chose a slow way through it. The index repair pass now measures that table; it takes under 0.1 seconds.
 - Only the first 256 MB of the index file was mapped into memory, and the 3,000 newest notes were read again for every search. The file is now mapped up to 2 GiB, which the system can take back at any time, and a note is read again only when its file changed. Other calls are answered while the notes are read.
 
@@ -23,7 +23,7 @@ A capture, a derived page and a synchronized file are now also refused for the k
 
 ## Attachments are synchronized, and a stopped sync is announced
 
-- What Obsidian opens besides notes now synchronizes with them: pictures, PDF, sound and video up to 20 MB a file, and Canvas, Base and SVG files up to 2 MB, which are text and pass the credential filter like a note. One pass takes up to 20 MB of new files and the rest follows. A new file of another kind or size stays on its device and the status names it; it no longer stops the sync of all notes. The same holds for a known file that has grown too large.
+- What Obsidian opens besides notes now synchronizes with them: pictures, PDF, sound and video up to 20 MB a file, and Canvas, Base and SVG files up to 2 MB, which are text and pass the credential filter like a note. One pass takes up to 20 MB of new files and the rest follows; a changed file always goes at once. A new file of another kind or size stays on its device and the status names it; it no longer stops the sync of all notes. The same holds for a known file that has grown too large.
 - Each device tells its own clone, in `.git/info/attributes`, that media files are not text, so that Git for Windows changes no line end in them.
 - A new brain no longer ignores its `Attachments` folder. An older brain keeps the line `Attachments/**` in its `.gitignore` until the owner removes it.
 - A pause names the first file it is about.
@@ -60,7 +60,7 @@ An installed v0.2.16 to v0.2.19 app qualifies through its own retained, verified
 - A renamed or deleted note still pauses the sync until a person reviews it; it is now named and announced. After the computer was off or asleep for hours, `sync_notice` can appear until the first pass, about 20 minutes.
 - A stop or an update waits up to 300 seconds for a wiki run or a sync that is under way, and one call of the wiki assistant may take 480. It then ends without a change; run it again some minutes later.
 - The scan for the newest notes takes a file as unchanged when its size and times are. A tool that changes a note at equal length and puts its old time back is seen by it only after the next start; the index is not affected.
-- An earlier note is marked only when a later capture named it, and only after the later one is indexed. A path with `[`, `]`, `#`, `^`, `%` or a backslash is saved as text and marks nothing.
+- An earlier note is marked only when a capture named it, and only after the later one is indexed. A path with `[`, `]`, `#`, `^`, `%` or a backslash is saved as text and marks nothing.
 - The limits of the newest notes in the [v0.2.19 notes](RELEASE-v0.2.19.md#limits) still apply.
 - The Pillow exception still ends on 23 January 2027.
 

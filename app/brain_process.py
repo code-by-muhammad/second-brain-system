@@ -805,8 +805,8 @@ def answer_at_normal_priority():
     """Give this process normal CPU, disk and memory priority on Windows; the caller is the one that answers people.
 
     Task Scheduler starts the service at low priority, its default for a task, and every child inherits that. The same
-    search took 6 seconds at normal and 17 to 24 at low priority. Indexing and maintenance stay low. A refusal changes
-    nothing: the process goes on at the priority it has."""
+    search took 6 seconds at normal and 17 to 24 at low priority. The repair, maintenance and wiki passes stay low; the
+    server itself indexes a changed note, one at a time, at its own priority. A refusal changes nothing."""
     if os.name!='nt':return
     me=psutil.Process()
     try:me.nice(psutil.NORMAL_PRIORITY_CLASS);me.ionice(psutil.IOPRIO_NORMAL)

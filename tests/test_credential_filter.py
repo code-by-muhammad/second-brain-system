@@ -33,6 +33,7 @@ ORDINARY = [
     'https://example.com:8443/a@b', 'mailto:someone@example.com', 'commit 0eb79653f1c2d4e5a6b7c8d9e0f1a2b3c4d5e6f7',
     'ey' + 'JhbGciOiJIUzI1NiJ9 is a header', 'task-1234567890123456789012', 're_run_the_whole_suite', 'a pit-stop', 'AKIA', 'SG. A note.',
     'passwords.Contains(x) == false', 'api key rotated on 24 December', '10:30:AAA',
+    'pwd: /home/box/project-2', 'PWD=/Users/someone/v2.0/app', 'ran it with pwd=C:/work/second-brain-v2', 'pwd: `C:\\work\\tool-2`', 'pwd=~/tool-2', 'pwd: ./tool-2',
 ]
 
 

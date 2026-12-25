@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import brain_cli
 import brain_settings as cfg
 import brain_store as store
 import brain_supervisor as supervisor
@@ -87,6 +88,7 @@ def test_the_service_runs_the_compiler_once_an_hour_only_after_the_owner_chose_i
     (cfg.STATE / 'wiki-schedule.json').write_text('{"format": 1, "limit": 3}')
     supervisor._hourly_wiki(owned)
     assert started[0].command[2:] == ['wiki', 'run', '--limit', '3'] and started[0].options['stdin'] == subprocess.DEVNULL
+    assert started[0].options['stdout'] is started[0].options['stderr'] and started[0].options['stdout'].name.endswith('service-wiki.log')
     clock.now += 7200
     supervisor._hourly_wiki(owned)
     assert len(started) == 1, 'a run that is still going is not doubled'
@@ -94,6 +96,14 @@ def test_the_service_runs_the_compiler_once_an_hour_only_after_the_owner_chose_i
     supervisor._hourly_wiki(owned)
     supervisor._hourly_wiki(owned)
     assert len(started) == 2
+
+
+def test_the_schedule_is_never_switched_on_without_a_number(brain, monkeypatch, capsys):
+    monkeypatch.setattr(wiki, 'schedule', lambda limit: pytest.fail('changed'))
+    monkeypatch.setattr(brain_cli.sys, 'argv', ['brain_cli.py', 'wiki', 'schedule'])
+    with pytest.raises(SystemExit):
+        brain_cli.main()
+    assert 'requires --limit' in capsys.readouterr().err
 
 
 def test_the_first_run_waits_until_the_service_has_settled(hourly):

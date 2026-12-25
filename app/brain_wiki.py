@@ -847,7 +847,7 @@ def status():
             'excluded_sources':len({row['path'] for row in excluded}),'excluded_source_parts':len(excluded),
             'excluded_pending_source_parts':sum(processed.get(row['job_key'],{}).get('processed_hash')!=row['sha256'] for row in excluded),
             'source_policy':_policy_summary(policy),
-            'worker':_worker_summary(),
+            'worker':_worker_summary(),'notes_an_hour':cfg.wiki_schedule(),
             'recovery_issue_count':recovery_count,'recovery_issues':recovery,
             'role':cfg.ROLE,'oversize_policy':'notes up to 2 MB split into overlapping bounded parts; credential-like sources excluded'}
 

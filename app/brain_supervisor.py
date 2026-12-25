@@ -90,8 +90,9 @@ def _hourly_wiki(owned):
     if not (limit:=cfg.wiki_schedule()):return
     owned['_wiki_started']=time.monotonic()
     try:
-        with (cfg.ROOT/'logs/service-wiki.log').open('ab') as log:
-            owned['_wiki']=subprocess.Popen([str(cfg.PYTHON),str(cfg.ROOT/'app/brain_cli.py'),'wiki','run','--limit',str(limit)],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=log,env=cfg.environment(),**cfg.child_options())
+        # Only the last run is kept: its result, and its errors when it could not start.
+        with (cfg.ROOT/'logs/service-wiki.log').open('wb') as log:
+            owned['_wiki']=subprocess.Popen([str(cfg.PYTHON),str(cfg.ROOT/'app/brain_cli.py'),'wiki','run','--limit',str(limit)],stdin=subprocess.DEVNULL,stdout=log,stderr=log,env=cfg.environment(),**cfg.child_options())
     except OSError:pass  # Tried again in an hour; the service itself goes on.
 
 

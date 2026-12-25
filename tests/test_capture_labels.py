@@ -39,6 +39,13 @@ def test_a_projects_own_name_counts_before_another_projects_spelling_of_it(brain
     assert list(store.project_names().values()) == ['Harbor', 'Reports', 'Harbor']
 
 
+def test_a_list_of_any_length_stays_small_in_the_context(brain):
+    names('## Names\n' + ''.join(f'- Project {n}: p{n}\n' for n in range(5000)))
+    assert len(set(store.project_names().values())) == 100
+    receipt, _, _ = save(project='Garden')
+    assert len(receipt['project_notice']) < 2000
+
+
 @pytest.mark.parametrize('given', ['', 'Garden', '!!!'])
 def test_an_unknown_name_is_saved_as_given_and_the_receipt_lists_the_names(brain, given):
     names()
@@ -76,22 +83,27 @@ def test_an_earlier_note_that_does_not_exist_is_refused_before_anything_is_saved
     assert not list((store.VAULT / '00-Inbox/AI-Captures').glob('*.md'))
 
 
+CAPTURE = '00-Inbox/AI-Captures/'
+
+
 def index(*links):
-    for name in ('old.md', 'new.md', 'newer.md', 'other.md'):
+    notes = ['old.md', CAPTURE + 'new.md', CAPTURE + 'newer.md', 'other.md', CAPTURE + 'gone.md', None, '../outside.md']
+    for name in notes[:4]:
+        (store.VAULT / name).parent.mkdir(parents=True, exist_ok=True)
         (store.VAULT / name).write_text('# Note\n', encoding='utf-8')
     with sqlite3.connect(store.STATE / 'memory.db') as db:
         db.execute('CREATE TABLE entity(id INTEGER, file_path TEXT)')
         db.execute('CREATE TABLE relation(from_id INTEGER, to_id INTEGER, relation_type TEXT)')
-        db.executemany('INSERT INTO entity VALUES(?,?)', enumerate(['old.md', 'new.md', 'newer.md', 'other.md', 'gone.md', None, '../outside.md']))
+        db.executemany('INSERT INTO entity VALUES(?,?)', enumerate(notes))
         db.executemany('INSERT INTO relation VALUES(?,?,?)', links)
     db.close()
 
 
-def test_a_result_names_the_later_notes_that_replace_or_close_it(brain):
+def test_a_result_names_the_later_captures_that_replace_or_close_it(brain):
     index((1, 0, 'supersedes'), (2, 0, 'supersedes'), (2, 1, 'closes'), (3, 0, 'links_to'), (0, 3, 'relates_to'),
-          (4, 3, 'supersedes'), (5, 3, 'closes'), (6, 3, 'closes'))
-    assert store.replacements(['old.md', 'new.md', 'other.md', 'not indexed.md']) == {
-        'old.md': {'superseded_by': ['new.md', 'newer.md']}, 'new.md': {'closed_by': ['newer.md']}}
+          (4, 3, 'supersedes'), (5, 3, 'closes'), (6, 3, 'closes'), (3, 1, 'supersedes'))
+    assert store.replacements(['old.md', CAPTURE + 'new.md', 'other.md', 'not indexed.md']) == {
+        'old.md': {'superseded_by': [CAPTURE + 'new.md', CAPTURE + 'newer.md']}, CAPTURE + 'new.md': {'closed_by': [CAPTURE + 'newer.md']}}
     assert store.replacements([]) == {}
 
 
@@ -104,10 +116,12 @@ def test_a_missing_or_strange_index_leaves_the_results_as_they_are(brain):
 def test_the_search_shows_the_later_note(brain):
     from test_search_newest import note, search_function
     old = note('old', '# Harbor kiosk opens at eight', '2026-11-01T09:00:00+05:00', 1_000_000)
-    (store.VAULT / 'later.md').write_text('# Later\n', encoding='utf-8')
+    later = store.VAULT / CAPTURE / 'later.md'
+    later.parent.mkdir(parents=True, exist_ok=True)
+    later.write_text('# Later\n', encoding='utf-8')
     with sqlite3.connect(store.STATE / 'memory.db') as db:
         db.executescript(f"""CREATE TABLE entity(id INTEGER, file_path TEXT); CREATE TABLE relation(from_id INTEGER, to_id INTEGER, relation_type TEXT);
-            INSERT INTO entity VALUES(1,'{old}'),(2,'later.md'); INSERT INTO relation VALUES(2,1,'supersedes')""")
+            INSERT INTO entity VALUES(1,'{old}'),(2,'{CAPTURE}later.md'); INSERT INTO relation VALUES(2,1,'supersedes')""")
     db.close()
     answer = search_function([old])('Harbor kiosk opens', '', 8)
-    assert answer['results'][0]['superseded_by'] == ['later.md'] and 'superseded_by' in answer['guidance']
+    assert answer['results'][0]['superseded_by'] == [CAPTURE + 'later.md'] and 'superseded_by' in answer['guidance']
