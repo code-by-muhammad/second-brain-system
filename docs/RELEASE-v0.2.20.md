@@ -58,10 +58,11 @@ An installed v0.2.16 to v0.2.19 app qualifies through its own retained, verified
 - The first search after a start, or after a long pause, is slower than the next ones.
 - A search that its client gave up on still uses the server until it ends.
 - A renamed or deleted note still pauses the sync until a person reviews it; it is now named and announced. After the computer was off or asleep for hours, `sync_notice` can appear until the first pass, about 20 minutes.
+- A PDF without binary content that was checked out with other line ends by an earlier version, or by a clone without `core.autocrlf=false`, pauses the sync when another device changes that same file. The pause names it and says that only its line ends differ; `git checkout -- "<file>"` in the notes folder puts the shared one back, and the sync goes on.
 - On an upload slower than about 1 Mbit/s a pass with 20 MB of files can end before it is done, and the notes behind it wait; the notice names it.
 - A stop or an update waits up to 300 seconds for a wiki run or a sync that is under way, and one call of the wiki assistant may take 480. It then ends without a change; run it again some minutes later.
 - The scan for the newest notes takes a file as unchanged when its size and times are. A tool that changes a note at equal length and puts its old time back is seen by it only after the next start; the index is not affected.
-- An earlier note is marked only when a capture named it, and only after the later one is indexed. A path with `[`, `]`, `#`, `^`, `%` or a backslash is saved as text and marks nothing.
+- An earlier note is marked only when a capture named it, and only after the later one is indexed. A path with `[`, `]`, `#`, `^`, `%` or a backslash is saved as text and marks nothing. An earlier note that was moved without its links being updated loses its mark when the index is built anew.
 - The limits of the newest notes in the [v0.2.19 notes](RELEASE-v0.2.19.md#limits) still apply.
 - The Pillow exception still ends on 23 January 2027.
 

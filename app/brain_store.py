@@ -277,7 +277,7 @@ def replacements(paths):
                     +','.join('?'*len(paths))+') ORDER BY new.file_path',paths):
                 # The index can lag behind the files or be damaged: the later note itself must say so, in a line of its own.
                 # Only the name is compared, because the earlier note can have moved to another folder since.
-                name=re.escape(unicodedata.normalize('NFC',path.rpartition('/')[2].removesuffix('.md')))
+                name=re.escape(unicodedata.normalize('NFC',path.rpartition('/')[2][:-3]))
                 try:
                     if not re.search(rf'(?mi)^- {kind} \[\[(?:[^\]|#\n]*/)?{name}(?:\.md)?[\]|#]',unicodedata.normalize('NFC',_plain(_note_bytes(safe_path(later))))):continue
                 except (OSError,ValueError):continue

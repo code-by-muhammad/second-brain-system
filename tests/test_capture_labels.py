@@ -123,6 +123,14 @@ def test_an_earlier_note_that_was_moved_keeps_its_mark(brain, link):
     assert store.replacements(['old.md']) == {'old.md': {'superseded_by': [CAPTURE + 'new.md']}}
 
 
+def test_a_note_with_an_upper_case_ending_keeps_its_mark(brain):
+    index((1, 0, 'supersedes'))
+    with sqlite3.connect(store.STATE / 'memory.db') as db:
+        db.execute("UPDATE entity SET file_path='old.MD' WHERE id=0")
+    db.close()
+    assert store.replacements(['old.MD']) == {'old.MD': {'superseded_by': [CAPTURE + 'new.md']}}
+
+
 def test_the_index_alone_does_not_mark_a_note(brain):
     index((1, 0, 'supersedes'))
     for text in ('# Says nothing about the old one\n', 'The guide says: never write supersedes [[old]] by hand.\n', '- supersedes [[older]]\n', '- closes [[old]]\n'):
