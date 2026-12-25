@@ -67,6 +67,7 @@ def brain_context() -> dict:
     """Read the shared policy and concise current context at the start of every session."""
     result={'policy':mcp.instructions,'vault':str(store.VAULT),'local_time':store.stamp(),'device_role':cfg.ROLE}
     if notice:=store.sync_notice(): result['sync_notice']=notice
+    if names:=store.project_names(): result['project_names']=list(dict.fromkeys(names.values()))
     for key,path in [('context','Maps/AI-Context.md'),('profile','02-Areas/AI-Memory/Profile.md'),('wiki_index','02-Areas/AI-Memory/Wiki/Index.md')]:
         try: result[key]=store.read(path,max_lines=80)
         except FileNotFoundError: result[key]={'status':'not yet created'}
@@ -121,9 +122,10 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
     combined={hit['path']:hit for pair in zip_longest(ranked,[hit for hit in fresh.added if hit['path'] not in kept]) for hit in pair if hit}
     for hit in fresh:
         if len(combined)<limit:combined.setdefault(hit['path'],hit)
-    combined=[{'fusion_score':0,**fused.get(path,hit),'date':fresh.dates.get(path)} for path,hit in combined.items()]
+    later=store.replacements(combined)
+    combined=[{'fusion_score':0,**fused.get(path,hit),'date':fresh.dates.get(path),**later.get(path,{})} for path,hit in combined.items()]
     return {'results':combined,'indexed':results,'fresh_file_matches':fresh,'fresh_file_scope':getattr(fresh,'scope',{'status':'unknown'}),
-            'guidance':'Compare the dates before you say what is current; the newest note on a subject may not be listed first. Verify current files and dates with brain_read. Newer file modification time alone does not supersede a decision.'}
+            'guidance':'Compare the dates before you say what is current; the newest note on a subject may not be listed first. A result with superseded_by was replaced by that note, and one with closed_by has its next steps done: read the later note. Verify current files and dates with brain_read. Newer file modification time alone does not supersede a decision.'}
 
 @mcp.tool(annotations={'readOnlyHint':True,'openWorldHint':False})
 def brain_read(path:str,start_line:int=1,max_lines:int=160) -> dict:
@@ -132,9 +134,10 @@ def brain_read(path:str,start_line:int=1,max_lines:int=160) -> dict:
 
 @mcp.tool(annotations={'readOnlyHint':False,'destructiveHint':False,'idempotentHint':True,'openWorldHint':False})
 def brain_capture(event_id:str,title:str,outcome:str,source_app:str,source_reference:str,project:str='',
-                  decisions:list[str]|None=None,next_steps:list[str]|None=None,evidence_paths:list[str]|None=None) -> dict:
-    """Save an immutable milestone to the shared Inbox. Stable IDs deduplicate retries; use a new ID for a new milestone. Return a verified write receipt."""
-    receipt=store.capture(event_id,title,outcome,source_app,source_reference,project,decisions,next_steps,evidence_paths)
+                  decisions:list[str]|None=None,next_steps:list[str]|None=None,evidence_paths:list[str]|None=None,
+                  supersedes:list[str]|None=None,closes:list[str]|None=None) -> dict:
+    """Save an immutable milestone to the shared Inbox. Stable IDs deduplicate retries; use a new ID for a new milestone. Take project from project_names in brain_context. supersedes: paths of earlier notes whose decision or fact this one replaces. closes: paths of earlier notes whose next steps are now done. Return a verified write receipt."""
+    receipt=store.capture(event_id,title,outcome,source_app,source_reference,project,decisions,next_steps,evidence_paths,supersedes,closes)
     if notice:=store.sync_notice(): receipt['sync_notice']=notice
     return receipt
 

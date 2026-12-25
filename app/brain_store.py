@@ -246,6 +246,37 @@ def _write(p:Path,text:str,kind:str,expected_sha256:str|None=None):
         raise
 
 
+# The owner's list, shared with every device: under `## Names` one line for each project, `- Name: other spelling, other spelling`.
+PROJECT_NAMES='02-Areas/AI-Memory/Project-Names.md'
+def _name_key(value):return ''.join(c for c in value.casefold() if c.isalnum())
+
+def project_names():
+    """Every spelling on the owner's list and the one name it stands for; empty without a list."""
+    try:text=_plain(_note_bytes(safe_path(PROJECT_NAMES)))
+    except (OSError,ValueError,UnicodeError):return {}
+    names={}
+    for name,others in re.findall(r'^- ([^:\[\]\n]{1,180})(?::(.*))?$',text.partition('\n## Names\n')[2].partition('\n## ')[0],re.M):
+        for spelling in (name,*others.split(',')):
+            if _name_key(spelling):names.setdefault(_name_key(spelling),name.strip())
+    return names
+
+
+def replacements(paths):
+    """For the given notes, the later notes that say they supersede or close them, from the links in the index."""
+    import sqlite3
+    from contextlib import closing
+    paths=list(paths);found={}
+    try:
+        with closing(sqlite3.connect((STATE/'memory.db').resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as index:
+            for path,kind,later in index.execute(
+                    'SELECT old.file_path,link.relation_type,new.file_path FROM entity old JOIN relation link ON link.to_id=old.id '
+                    "JOIN entity new ON new.id=link.from_id WHERE link.relation_type IN ('supersedes','closes') AND old.file_path IN ("
+                    +','.join('?'*len(paths))+') ORDER BY new.file_path',paths):
+                found.setdefault(path,{}).setdefault('superseded_by' if kind=='supersedes' else 'closed_by',[]).append(later)
+    except sqlite3.Error:pass  # The results stay correct without it.
+    return found
+
+
 def sync_notice():
     """What to tell the owner when the notes of this device have not reached the other devices for hours; else None."""
     try:
@@ -261,7 +292,7 @@ def sync_notice():
 
 def capture(event_id:str,title:str,outcome:str,source_app:str,source_reference:str,
             project:str='',decisions:list[str]|None=None,next_steps:list[str]|None=None,
-            evidence_paths:list[str]|None=None):
+            evidence_paths:list[str]|None=None,supersedes:list[str]|None=None,closes:list[str]|None=None):
     for x in (event_id,title,outcome,source_reference,project): clean_text(x)
     clean_text(source_app,2000)
     if not event_id or len(event_id)>180 or not title.strip() or not outcome.strip() or not source_app or not source_reference.strip():
@@ -269,35 +300,45 @@ def capture(event_id:str,title:str,outcome:str,source_app:str,source_reference:s
     if any(x in event_id for x in ('\r','\n','-->')): raise ValueError('Invalid capture marker.')
     if len(title)>180 or len(project)>180: raise ValueError('Title/project too long.')
     decisions=decisions or []; next_steps=next_steps or []; evidence_paths=evidence_paths or []
-    if max(len(decisions),len(next_steps),len(evidence_paths))>30: raise ValueError('Too many list items.')
+    earlier={kind:paths for kind,paths in (('supersedes',supersedes),('closes',closes)) if paths}
+    if max(len(decisions),len(next_steps),len(evidence_paths),*map(len,earlier.values()))>30: raise ValueError('Too many list items.')
     for x in decisions+next_steps: clean_text(x,2000)
     for x in evidence_paths:
         clean_text(x,400)
         if not safe_path(x).is_file(): raise ValueError('Evidence note does not exist: '+x)
+    for x in sum(earlier.values(),[]):
+        clean_text(x,400)
+        if not safe_path(x).is_file(): raise ValueError('Earlier note does not exist: '+x)
     payload=dict(event_id=event_id,title=title,outcome=outcome,source_app=source_app,source_reference=source_reference,
-                 project=project,decisions=decisions,next_steps=next_steps,evidence_paths=evidence_paths)
+                 project=project,decisions=decisions,next_steps=next_steps,evidence_paths=evidence_paths,**earlier)
     fingerprint=digest(json.dumps(payload,sort_keys=True,ensure_ascii=False).encode())
     key=digest(event_id.encode())[:24]
     p=safe_path(f'00-Inbox/AI-Captures/{key}.md')
     _check_note_size(p)
+    names=project_names();notice={}
+    # A name that is not on the list is saved as it is: a milestone is never lost over its label.
+    if names and _name_key(project) not in names:
+        notice={'project_notice':(f'"{project}" is not on the list of project names' if project else 'No project was given')+
+                '. Saved as it is. Use one of these next time, or ask the owner to add it: '+', '.join(dict.fromkeys(names.values()))}
+    project=names.get(_name_key(project),project)
     with FileLock(str(STATE/'writer.lock'),timeout=WRITE_WAIT):
         cfg.write_admission()
         if p.exists():
             existing=_note_bytes(p)
             previous=frontmatter(existing.decode('utf-8'),strict=True)
             if previous.get('payload_sha256')==fingerprint:
-                return {'path':p.relative_to(VAULT).as_posix(),'status':'duplicate','sha256':digest(existing)}
+                return {'path':p.relative_to(VAULT).as_posix(),'status':'duplicate','sha256':digest(existing),**notice}
             raise ValueError('event_id already saved with different content. Use a new milestone ID; evidence is immutable.')
         now=stamp()
-        meta={'date':now[:10],'type':'work-log','tags':['ai-capture'],'event_id':event_id,
+        meta={'title':title,'date':now[:10],'type':'work-log','tags':['ai-capture'],'event_id':event_id,
               'source_app':source_app,'source_reference':source_reference,'project':project,
               'captured_at':now,'payload_sha256':fingerprint,'status':'captured'}
         body=f'# {title}\n\n## Outcome\n{outcome}\n\n## Decisions\n'+('\n'.join('- '+x for x in decisions) or '- None recorded.')
-        body+='\n\n## Next steps\n'+('\n'.join('- [ ] '+x for x in next_steps) or '- None recorded.')
+        body+='\n\n## Next steps\n'+('\n'.join('- '+x for x in next_steps) or '- None recorded.')
         body+='\n\n## Evidence\n'+('\n'.join('- '+note_link(x,p.relative_to(VAULT).as_posix()) for x in evidence_paths) or '- Session summary; verify claims against the source conversation.')
-        body+='\n\n## Links\n- [[Maps/AI-Context]]'
-        result=_write(p,note_text(meta,body),'capture')
-        return result
+        # The index reads the word before a link as the kind of the link.
+        body+='\n\n## Links\n- [[Maps/AI-Context]]'+''.join(f'\n- {kind} '+note_link(x,p.relative_to(VAULT).as_posix()) for kind in earlier for x in earlier[kind])
+        return {**_write(p,note_text(meta,body),'capture'),**notice}
 
 def update_current(path:str,title:str,content:str,source_paths:list[str],expected_sha256:str|None=None):
     """Only derived pages, with source evidence and compare-and-swap for existing files."""
