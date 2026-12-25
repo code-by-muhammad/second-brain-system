@@ -34,7 +34,7 @@ Pictures and PDF files are not read for credentials. Do not put a picture of a p
 
 ## The wiki compiler takes decisions first
 
-The queue followed the file names, so notes with a decision could wait for weeks. Notes with a decision and notes written by a person now come first, newest first; milestones without a decision come after them and may never be reached when more are saved than compiled. Search finds them without a page.
+The queue followed the file names, so notes with a decision could wait for weeks. Notes with a decision and notes written by a person now come first, newest first; milestones without a decision come after them and may never be reached when more are saved than compiled. Search finds them without a page. As before, milestones of the project `Second Brain` stay out of the wiki, also when the list of project names maps another name to it.
 
 `brain_cli.py wiki schedule --limit 4` lets the service of the maintainer start one run an hour with that many notes, at most 8, and `--limit 0` ends it. It is off until the owner runs it, and it replaces a timer or an automation in another app. Windows and macOS.
 
