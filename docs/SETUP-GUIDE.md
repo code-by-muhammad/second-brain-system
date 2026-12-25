@@ -180,7 +180,7 @@ First device:
 
 An additional device for the same notes:
 
-- [ ] `gh repo clone "<ACCOUNT>/<NOTES REPO>" "<NOTES FOLDER>" -- -c core.longpaths=true` first. Without that setting Windows leaves the folder empty when one note's full path is 260 characters or longer.
+- [ ] `gh repo clone "<ACCOUNT>/<NOTES REPO>" "<NOTES FOLDER>" -- -c core.longpaths=true -c core.autocrlf=false` first. Without the first setting Windows leaves the folder empty when one note's full path is 260 characters or longer; the second keeps every file as it was stored.
 - [ ] Then run the one command with `--vault "<NOTES FOLDER>" --role capture`.
 
 What is synchronized:

@@ -122,7 +122,7 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
     combined={hit['path']:hit for pair in zip_longest(ranked,[hit for hit in fresh.added if hit['path'] not in kept]) for hit in pair if hit}
     for hit in fresh:
         if len(combined)<limit:combined.setdefault(hit['path'],hit)
-    later=store.replacements(combined)
+    later=await anyio.to_thread.run_sync(store.replacements,list(combined))
     combined=[{'fusion_score':0,**fused.get(path,hit),'date':fresh.dates.get(path),**later.get(path,{})} for path,hit in combined.items()]
     return {'results':combined,'indexed':results,'fresh_file_matches':fresh,'fresh_file_scope':getattr(fresh,'scope',{'status':'unknown'}),
             'guidance':'Compare the dates before you say what is current; the newest note on a subject may not be listed first. A result with superseded_by was replaced by that note, and one with closed_by has its next steps done: read the later note. Verify current files and dates with brain_read. Newer file modification time alone does not supersede a decision.'}

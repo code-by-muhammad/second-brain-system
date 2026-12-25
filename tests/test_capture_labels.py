@@ -116,10 +116,18 @@ def test_a_result_names_the_later_captures_that_replace_or_close_it(brain):
     assert store.replacements([]) == {}
 
 
+@pytest.mark.parametrize('link', ['Old', 'old', '01-Projects/old', '04-Archive/old|The old one', '04-Archive/old.md', '04-Archive/old#Decisions'])
+def test_an_earlier_note_that_was_moved_keeps_its_mark(brain, link):
+    index((1, 0, 'supersedes'))
+    (store.VAULT / CAPTURE / 'new.md').write_text(f'# New\n\n## Links\n- [[Maps/AI-Context]]\n- supersedes [[{link}]]\n', encoding='utf-8')
+    assert store.replacements(['old.md']) == {'old.md': {'superseded_by': [CAPTURE + 'new.md']}}
+
+
 def test_the_index_alone_does_not_mark_a_note(brain):
     index((1, 0, 'supersedes'))
-    (store.VAULT / CAPTURE / 'new.md').write_text('# Says nothing about the old one\n', encoding='utf-8')
-    assert store.replacements(['old.md']) == {}
+    for text in ('# Says nothing about the old one\n', 'The guide says: never write supersedes [[old]] by hand.\n', '- supersedes [[older]]\n', '- closes [[old]]\n'):
+        (store.VAULT / CAPTURE / 'new.md').write_text(text, encoding='utf-8')
+        assert store.replacements(['old.md']) == {}
 
 
 def test_a_missing_or_strange_index_leaves_the_results_as_they_are(brain):

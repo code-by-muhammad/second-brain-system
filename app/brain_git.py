@@ -203,19 +203,13 @@ def _keep_media_bytes(git,vault):
     lines=['*.'+''.join(f'[{c}{c.upper()}]' if c.isalpha() else c for c in suffix[1:])+' binary' for suffix in sorted(MEDIA_FILES)]
     missing=[line for line in lines if line.encode() not in old.splitlines()]
     if missing:
-        # A file that was checked out before this can hold other line ends than Git stored. So far Git sees no change in it;
-        # with the new lines it would, and send it back over the good one on every device. So the stored one is put back.
-        rows=[row.partition('\t') for row in git('ls-files','--stage','-z').stdout.split('\0')]
-        stored={rel:entry.split()[1] for entry,_,rel in rows if entry.startswith('100') and Path(rel).suffix.lower() in MEDIA_FILES and '\n' not in rel and (Path(vault)/rel).is_file()}
-        seen,held=(git('hash-object',*option,'--stdin-paths',input=''.join(rel+'\n' for rel in stored)).stdout.split() for option in ((),('--no-filters',)))
-        changed=[rel for rel,a,b in zip(stored,seen,held,strict=True) if a==stored[rel]!=b]
         path.parent.mkdir(parents=True,exist_ok=True)
         with path.open('ab') as stream:stream.write((b'' if not old or old.endswith(b'\n') else b'\n')+'\n'.join(missing).encode()+b'\n')
-        try:
-            if changed:git('checkout-index','--force','--index','-z','--stdin',input=''.join(rel+'\0' for rel in changed))
-        except Exception:
-            path.write_bytes(old)  # The next pass finds the same files again.
-            raise
+
+def _only_line_ends_differ(target,entry):
+    """Whether an earlier checkout on this device, and nobody else, changed the file: its line ends are the only difference."""
+    raw=target.read_bytes();plain=raw.replace(b'\r\n',b'\n');oid=entry.split()[1]
+    return plain!=raw and hashlib.new('sha1' if len(oid)==40 else 'sha256',b'blob %d\0'%len(plain)+plain).hexdigest()==oid
 
 def _archive_path(relative):
     return bool(isinstance(relative,str) and _ARCHIVE.fullmatch(relative))
@@ -655,8 +649,11 @@ def sync(vault=None):
                 # What Git would store against what the file holds: another filter (Git LFS, an encoding) may still change it.
                 stored,held=(git('hash-object',*option,'--stdin-paths',input=''.join(rel+'\n' for rel in media)).stdout.split() for option in ((),('--no-filters',)))
                 left.update((rel,'a Git setting would change its content') for rel,a,b in zip(media,stored,held,strict=True) if a!=b)
+                # Sent, the copy with other line ends would replace the good one on every device.
+                tracked=index_entries()
+                left.update((rel,'only its line ends differ from the shared file') for rel in media if rel in tracked and _only_line_ends_differ(vault/rel,tracked[rel]))
                 attachments=[rel for rel in attachments if rel not in left]
-                sent=dict(zip(media,held))
+                sent={rel:oid for rel,oid in zip(media,held) if rel not in left}
             eligible+=attachments
             if eligible:
                 # NUL-delimited stdin avoids Windows' command-line size limit and
@@ -673,6 +670,9 @@ def sync(vault=None):
                             if rel not in owned: raise GitSyncError('Note '+_note_locator(rel)+' blocks sync: staged note could not be verified locally. Original preserved.')
                             if Path(rel).suffix.lower() not in MEDIA_FILES: validate_note(rel,_ordinary_blob(vault,rel,owned[rel]))
                             elif not owned[rel].startswith('100') or owned[rel].split()[1]!=sent[rel]: raise GitSyncError('File '+_note_locator(rel)+' changed during sync; original preserved. The next pass takes it.')
+                    media=[rel for rel in sent if rel in owned]
+                    for rel,size in zip(media,git('cat-file','--batch-check=%(objectsize)',input=''.join(sent[rel]+'\n' for rel in media)).stdout.split() if media else (),strict=True):
+                        if int(size)>ATTACHMENT_BYTES: raise GitSyncError('File '+_note_locator(rel)+' grew over the limit during sync; original preserved.')
                     changed=staged_paths()
                     if changed-set(owned):
                         raise GitSyncError('Other staged changes arrived during sync; user staging preserved for review.')

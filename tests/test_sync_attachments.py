@@ -1,7 +1,6 @@
 """Pictures, canvases and bases travel with the notes; a file that cannot travel no longer stops them."""
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -118,41 +117,27 @@ def test_two_versions_of_a_media_file_are_never_merged_into_a_third(brain, tmp_p
     assert (ours.read_bytes(), theirs.read_bytes()) == kept and not brain_git._hold_path().exists()
 
 
-def test_a_clone_that_changed_line_ends_never_sends_them_back(brain, tmp_path, monkeypatch):
+@pytest.mark.parametrize('autocrlf', ['true', 'false'])
+def test_a_copy_in_which_only_the_line_ends_differ_is_neither_sent_nor_touched(brain, tmp_path, autocrlf):
     a, b = pair(tmp_path)
     put(a, 'Attachments/Form.pdf', TEXT_PDF)
-    assert brain_git.sync(a) == 'synced'
+    assert brain_git.sync(a) == 'synced' == brain_git.sync(b)
     new = tmp_path / 'new device'
     git(tmp_path, 'clone', '--no-checkout', str(tmp_path / 'remote.git'), str(new))
-    git(new, 'config', 'core.autocrlf', 'true')
+    git(new, 'config', 'core.autocrlf', autocrlf)
     git(new, 'checkout')
     git(new, 'config', 'user.name', 'Test')
     git(new, 'config', 'user.email', 'test@example.invalid')
     changed = new / 'Attachments/Form.pdf'
-    os.utime(changed)
-    assert changed.read_bytes() == TEXT_PDF.replace(b'\n', b'\r\n')
-    # A repair that fails is made in the next pass; nothing is sent in between.
-    with monkeypatch.context() as patch:
-        run = brain_git._run_git
-        patch.setattr(brain_git, '_run_git', lambda command, **options: subprocess.CompletedProcess(command, 1, '', 'busy') if 'checkout-index' in command else run(command, **options))
-        with pytest.raises(brain_git.GitSyncError):
-            brain_git.sync(new)
-    assert brain_git.sync(new) == 'synced' == brain_git.sync(b)
-    assert changed.read_bytes() == TEXT_PDF == (b / 'Attachments/Form.pdf').read_bytes()
-    # From then on such a change is the owner's own.
     changed.write_bytes(TEXT_PDF.replace(b'\n', b'\r\n'))
+    put(new, '00-Inbox/Note.md', b'A new note.\n')
+    for _ in '12':
+        assert brain_git.sync(new) == 'synced; 1 file stays on this device only: "Attachments/Form.pdf" (only its line ends differ from the shared file)'
+    assert brain_git.sync(b) == 'synced' and (b / '00-Inbox/Note.md').is_file()
+    assert (b / 'Attachments/Form.pdf').read_bytes() == TEXT_PDF and changed.read_bytes() == TEXT_PDF.replace(b'\n', b'\r\n')
+    # A real change travels, whatever its line ends are.
+    changed.write_bytes(changed.read_bytes() + b'more\r\n')
     assert brain_git.sync(new) == 'synced' == brain_git.sync(b) and (b / 'Attachments/Form.pdf').read_bytes() == changed.read_bytes()
-
-
-def test_the_owners_own_change_of_line_ends_is_kept(brain, tmp_path):
-    a, b = pair(tmp_path)
-    put(a, 'Attachments/Form.pdf', TEXT_PDF)
-    git(a, 'add', '.')
-    git(a, 'commit', '-m', 'before this version')
-    changed = put(a, 'Attachments/Form.pdf', TEXT_PDF.replace(b'\n', b'\r\n'))
-    git(a, 'config', 'core.autocrlf', 'false')
-    assert brain_git.sync(a) == 'synced' == brain_git.sync(b)
-    assert changed.read_bytes() == TEXT_PDF.replace(b'\n', b'\r\n') == (b / 'Attachments/Form.pdf').read_bytes()
 
 
 def test_a_file_that_grows_after_its_check_waits_for_the_next_pass(brain, tmp_path, monkeypatch):
@@ -170,6 +155,22 @@ def test_a_file_that_grows_after_its_check_waits_for_the_next_pass(brain, tmp_pa
         with pytest.raises(brain_git.GitSyncError, match='changed during sync'):
             brain_git.sync(a)
     assert 'too large' in brain_git.sync(a) and brain_git.sync(b) == 'synced' and not (b / 'Attachments/Voice.m4a').exists()
+
+
+def test_a_file_that_grows_between_its_check_and_its_hash_is_not_committed(brain, tmp_path, monkeypatch):
+    monkeypatch.setattr(brain_git, 'ATTACHMENT_BYTES', 3000)
+    a, _ = pair(tmp_path)
+    growing = put(a, 'Attachments/Copy.mp4')
+    run = brain_git._run_git
+
+    def grown(command, **options):
+        if 'hash-object' in command:
+            growing.write_bytes(b'x' * 5000)
+        return run(command, **options)
+    monkeypatch.setattr(brain_git, '_run_git', grown)
+    with pytest.raises(brain_git.GitSyncError, match='grew over the limit'):
+        brain_git.sync(a)
+    assert 'Copy.mp4' not in git(a, 'ls-files')
 
 
 def test_a_file_replaced_by_a_link_after_its_check_is_not_committed(brain, tmp_path, monkeypatch):

@@ -266,7 +266,7 @@ def project_names():
 
 def replacements(paths):
     """For the given notes, the later captures that say they supersede or close them, from the links in the index."""
-    import sqlite3
+    import sqlite3,unicodedata
     from contextlib import closing
     paths=list(paths);found={}
     try:
@@ -275,9 +275,11 @@ def replacements(paths):
                     'SELECT old.file_path,link.relation_type,new.file_path FROM entity old JOIN relation link ON link.to_id=old.id '
                     "JOIN entity new ON new.id=link.from_id WHERE link.relation_type IN ('supersedes','closes') AND new.file_path LIKE '00-Inbox/AI-Captures/%' AND old.file_path IN ("
                     +','.join('?'*len(paths))+') ORDER BY new.file_path',paths):
-                # The index can lag behind the files or be damaged: the later note itself must say so.
+                # The index can lag behind the files or be damaged: the later note itself must say so, in a line of its own.
+                # Only the name is compared, because the earlier note can have moved to another folder since.
+                name=re.escape(unicodedata.normalize('NFC',path.rpartition('/')[2].removesuffix('.md')))
                 try:
-                    if f'{kind} {note_link(path,later)}' not in _plain(_note_bytes(safe_path(later))):continue
+                    if not re.search(rf'(?mi)^- {kind} \[\[(?:[^\]|#\n]*/)?{name}(?:\.md)?[\]|#]',unicodedata.normalize('NFC',_plain(_note_bytes(safe_path(later))))):continue
                 except (OSError,ValueError):continue
                 found.setdefault(path,{}).setdefault('superseded_by' if kind=='supersedes' else 'closed_by',[]).append(later)
     except sqlite3.Error:pass  # The results stay correct without it.
