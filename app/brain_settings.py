@@ -117,6 +117,17 @@ def environment():
     env['BASIC_MEMORY_SQLITE_MMAP_SIZE'] = str(0x7fff0000)
     return env
 
+def wiki_schedule():
+    """How many notes the service gives the wiki compiler each hour; 0 without the owner's own choice (wiki schedule)."""
+    try:
+        if ROLE != 'maintainer' or sys.platform == 'linux':
+            return 0
+        value = json.loads((STATE / 'wiki-schedule.json').read_bytes()[:1000])
+        limit = value['limit'] if value['format'] == 1 else 0
+        return limit if type(limit) is int and 0 <= limit <= 8 else 0
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
 def require_maintainer():
     if ROLE != 'maintainer': raise PermissionError('This device is capture/search only; shared derived writes belong to the designated maintainer.')
     control=VAULT

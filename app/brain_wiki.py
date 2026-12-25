@@ -1,6 +1,6 @@
 """Incremental wiki compiler: bounded model input, exact evidence, durable replay-safe jobs."""
 from __future__ import annotations
-import codecs, hashlib, json, math, os, re, shutil, sqlite3, subprocess, tempfile, time
+import codecs, hashlib, json, math, os, re, shutil, sqlite3, subprocess, sys, tempfile, time
 from pathlib import Path
 from datetime import datetime, date
 from contextlib import contextmanager
@@ -781,9 +781,18 @@ def _assert_source_policy(packet,allow_durable=False):
         raise WikiPolicyChanged('A selected source is excluded by the current shared source policy; saved unused work must be superseded.')
     return policy
 
+def _queue_place(rel,text,info):
+    """Which notes the compiler takes first: 1 for a note with a decision and for every note a person keeps, 0 for the
+    other saved milestones; then the newest by the note's own time. A milestone without a decision may wait for ever:
+    more are saved each day than are compiled, and search finds it without a page. File times are never used as dates."""
+    written=str(info.get('captured_at') or info.get('date') or '')
+    if not re.match(r'\d{4}-\d\d-\d\d',written): written=''
+    if not rel.casefold().startswith('00-inbox/ai-captures/'): return 1,written
+    return int(bool(re.search(r'^## Decisions\n+- (?!None recorded\.?$)',text,re.M))),written
+
 def inventory(include_excluded=False,policy=None):
     policy=source_policy() if policy is None else policy
-    result=[]
+    result=[]; places={}
     for root in SOURCE_ROOTS:
         for p in (s.VAULT/root).rglob('*.md',case_sensitive=False):
             rel=p.relative_to(s.VAULT).as_posix()
@@ -800,13 +809,14 @@ def inventory(include_excluded=False,policy=None):
                 info=meta(text)
                 if 'ai-capture' in _tags(info.get('tags')) and info.get('project')=='Second Brain': continue
                 chunks=[text[i:i+24000] for i in range(0,len(text),23000)] or ['']
+                places[rel]=_queue_place(rel,text,info)
                 for part,chunk in enumerate(chunks,1):
                     result.append({'path':rel,'job_key':rel+'::part'+str(part),'part':part,'parts':len(chunks),
                                    'sha256':s.digest(raw),'date':bounded_date_label(info.get('date','unknown')),
                                    'title':next((line[2:] for line in text.splitlines() if line.startswith('# ')),p.stem),'text':chunk})
             except (ValueError,OSError,UnicodeError): continue
-    # Project briefs first; then new captures, then other evidence. Never use mtime as factual date.
-    return sorted(result,key=lambda x:(0 if x['path'].startswith('01-Projects/') else 1 if x['path'].startswith('00-Inbox/') else 2,x['path'],x['part']))
+    # Stable: notes of the same place keep the order of their paths and parts.
+    return sorted(sorted(result,key=lambda x:(x['path'],x['part'])),key=lambda x:places[x['path']],reverse=True)
 
 def status():
     try: policy=source_policy()
@@ -2500,6 +2510,15 @@ def _model_choice(provider,model=None,effort=None):
         if effort not in MODEL_EFFORTS[provider]:raise ValueError('Effort for '+provider+' must be one of: '+', '.join(MODEL_EFFORTS[provider])+'.')
         level=effort
     return chosen,level
+
+def schedule(limit):
+    """Let the service of this maintainer run the compiler every hour with this many notes; 0 switches it off."""
+    cfg.require_maintainer()
+    if sys.platform=='linux': raise ValueError('The service does not schedule the wiki on Linux; use a timer of your own for wiki run.')
+    if type(limit) is not int or not 0<=limit<=8: raise ValueError('Give --limit 1 to 8 notes an hour, or 0 to switch the schedule off.')
+    if limit: _model_executable()
+    _atomic_json(cfg.STATE/'wiki-schedule.json',{'format':1,'limit':limit})
+    return {'status':'scheduled' if limit else 'off','notes_an_hour':cfg.wiki_schedule()}
 
 def configure_model(executable,model=None,effort=None,keep_existing=False):
     cfg.require_maintainer()

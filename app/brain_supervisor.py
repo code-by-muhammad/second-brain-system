@@ -7,6 +7,7 @@ import brain_service as service
 
 INDEX_RECONCILE_SECONDS=900
 SERVER_SETTLED_SECONDS=900
+WIKI_SECONDS=3600
 
 
 def _bootstrap_admitted():
@@ -74,6 +75,24 @@ def _maintenance_due(owned):
     # Unchanged rule: with no pass recorded yet this compares against the monotonic clock itself, so the
     # first pass is due once the computer has been up for fifteen minutes.
     return time.monotonic()-owned.get('_maintenance_finished',0)>900
+
+
+def _hourly_wiki(owned):
+    """Start one bounded compiler run an hour, when the owner scheduled it on this maintainer.
+
+    It is the same command a person runs. The worker holds its own lock, which a stop of the service waits for, and it
+    keeps its failures and their waiting times itself, so nothing is read from it here."""
+    running=owned.get('_wiki')
+    if running is not None and running.poll() is None:return
+    owned.pop('_wiki',None)
+    # The first run waits ten minutes, so that a service that has just started settles first.
+    if time.monotonic()-owned.setdefault('_wiki_started',time.monotonic()-WIKI_SECONDS+600)<WIKI_SECONDS:return
+    if not (limit:=cfg.wiki_schedule()):return
+    owned['_wiki_started']=time.monotonic()
+    try:
+        with (cfg.ROOT/'logs/service-wiki.log').open('ab') as log:
+            owned['_wiki']=subprocess.Popen([str(cfg.PYTHON),str(cfg.ROOT/'app/brain_cli.py'),'wiki','run','--limit',str(limit)],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=log,env=cfg.environment(),**cfg.child_options())
+    except OSError:pass  # Tried again in an hour; the service itself goes on.
 
 
 def _server_ended(owned,code):
@@ -189,6 +208,7 @@ def main(owned=None):
                                 _enrol_child('maintenance',maintenance)
                                 owned['maintenance']=maintenance
                                 _publish_owned(owned)
+                        if listening:_hourly_wiki(owned)
                         service.write_heartbeat('ready' if listening else 'starting')
             except Timeout:
                 pass

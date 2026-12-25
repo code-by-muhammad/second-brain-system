@@ -81,13 +81,14 @@ def main():
         elif args.action=='relink': result=wiki.rebuild_source_links(hold_id=args.hold_id)
         elif args.action=='retry':
             result=wiki.reset_retries()
+        elif args.action=='schedule': result=wiki.schedule(args.limit)
         elif args.action=='configure-model':
             if not args.executable:parser.error('wiki configure-model requires --executable.')
             result=wiki.configure_model(args.executable,args.model,args.effort,args.keep_existing)
         elif args.action=='model':
             # The same reading of the record that a run does, with no program started.
             result={'status':'selected','executable':wiki._model_executable(),'worker':wiki._worker_summary()}
-        else: parser.error('wiki action: status, run, prepare, lint, retry, migrate, relink, configure-model, model')
+        else: parser.error('wiki action: status, run, prepare, lint, retry, migrate, relink, schedule, configure-model, model')
     elif args.command=='eval':
         from brain_eval import QUESTIONS
         result=asyncio.run(measure_search(QUESTIONS if args.action=='status' else Path(args.action)))
