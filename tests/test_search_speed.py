@@ -21,14 +21,14 @@ import brain_store as store
 APP = Path(__file__).resolve().parents[1] / 'app'
 
 
-def shipped_search(search_notes, read_ahead=lambda path: None):
+def shipped_search(search_notes, start_read_ahead=lambda path: None):
     """brain_search with its own guard, as brain_server registers it; importing the server would start its runtime."""
     import functools
     from itertools import zip_longest
     tree = ast.parse((APP / 'brain_server.py').read_text(encoding='utf-8'))
     nodes = [n for n in tree.body if getattr(n, 'name', None) in ('uncancelled', 'brain_search')]
     scope = {'store': store, 'json': json, 'functools': functools, 'zip_longest': zip_longest, 'anyio': anyio,
-             'threading': threading, 'cfg': cfg, 'brain_process': SimpleNamespace(read_ahead=read_ahead),
+             'cfg': cfg, 'brain_process': SimpleNamespace(start_read_ahead=start_read_ahead),
              'search_notes': search_notes, 'mcp': SimpleNamespace(tool=lambda **_: lambda tool: tool)}
     exec(compile(ast.Module(nodes, []), 'brain_server.py', 'exec'), scope)
     return scope['brain_search']
@@ -139,17 +139,15 @@ def test_the_server_leaves_the_low_priority_of_its_task():
     assert child.stdout.strip() == f'{low} {normal}', child.stderr
 
 
-def test_a_search_does_not_wait_for_the_read_ahead(brain):
-    asked, go = [], threading.Event()
+def test_a_search_starts_the_read_ahead_of_the_index_first(brain):
+    steps = []
 
     async def search_notes(**_):
+        steps.append('search')
         return {'results': []}
 
-    try:
-        answer = anyio.run(shipped_search(search_notes, lambda path: (asked.append(path), go.wait(30))), 'harbor kiosk')
-    finally:
-        go.set()
-    assert asked == [cfg.STATE / 'memory.db'] and answer['indexed'][0]['results'] == []
+    anyio.run(shipped_search(search_notes, steps.append), 'harbor kiosk')
+    assert steps == [cfg.STATE / 'memory.db', 'search']
 
 
 @pytest.fixture
@@ -158,47 +156,84 @@ def index_file(monkeypatch, tmp_path):
     path, read = tmp_path / 'memory.db', []
     path.write_bytes(bytes(9 * 1024 * 1024))
 
-    def counting(*args, **kwargs):
-        handle = open(*args, **kwargs)
-
-        class Counted:
-            __enter__ = lambda self: self
-            __exit__ = lambda self, *_: handle.close()
-
-            def readinto(self, block):
-                read.append(handle.readinto(block))
-                return read[-1]
-        return Counted()
-    monkeypatch.setattr(brain_process, 'open', counting, raising=False)
+    class Counted:
+        def __init__(self, *args, **kwargs): self.handle = open(*args, **kwargs)
+        def __enter__(self): return self
+        def __exit__(self, *_): self.handle.close()
+        def seek(self, place): self.handle.seek(place)
+        def readinto(self, block): read.append(self.handle.readinto(block))
+    monkeypatch.setattr(brain_process, 'open', Counted, raising=False)
     return path, read
 
 
-@pytest.mark.skipif(os.name != 'nt', reason='the read-ahead is for Windows')
+def read_ahead(path):
+    brain_process.start_read_ahead(path)
+    assert brain_process._AHEAD.acquire(timeout=30), 'the read-ahead did not end'
+    brain_process._AHEAD.release()
+
+
+windows = pytest.mark.skipif(os.name != 'nt', reason='the read-ahead is for Windows')
+
+
+@windows
 def test_the_read_ahead_reads_the_whole_index(index_file):
     path, read = index_file
-    brain_process.read_ahead(path)
-    assert sum(read) == path.stat().st_size and not brain_process._AHEAD.locked()
+    read_ahead(path)
+    assert sum(read) == path.stat().st_size
 
 
-@pytest.mark.skipif(os.name != 'nt', reason='the read-ahead is for Windows')
+@windows
+def test_a_place_that_sqlite_holds_does_not_end_the_read_ahead(index_file):
+    import msvcrt
+    path, read = index_file
+    with open(path, 'r+b') as holder:
+        holder.seek(5 * 1024 * 1024)
+        msvcrt.locking(holder.fileno(), msvcrt.LK_NBLCK, 512)
+        read_ahead(path)
+        holder.seek(5 * 1024 * 1024)
+        msvcrt.locking(holder.fileno(), msvcrt.LK_UNLCK, 512)
+    assert read == [4 * 1024 * 1024, 1024 * 1024], 'the first and the last part, without the middle one'
+
+
+@windows
 def test_the_read_ahead_leaves_a_small_computer_alone(index_file, monkeypatch):
     path, read = index_file
     monkeypatch.setattr(brain_process.psutil, 'virtual_memory', lambda: SimpleNamespace(available=path.stat().st_size - 1))
-    brain_process.read_ahead(path)
-    assert read == [] and not brain_process._AHEAD.locked()
-
-
-@pytest.mark.skipif(os.name != 'nt', reason='the read-ahead is for Windows')
-def test_one_read_ahead_runs_at_a_time_and_a_missing_index_is_no_error(index_file):
-    path, read = index_file
-    with brain_process._AHEAD:
-        brain_process.read_ahead(path)
+    read_ahead(path)
     assert read == []
-    brain_process.read_ahead(path.with_name('none.db'))
-    assert not brain_process._AHEAD.locked()
+
+
+@windows
+def test_nobody_waits_for_the_read_ahead_and_one_runs_at_a_time(monkeypatch):
+    begun, go, ended = [], threading.Event(), threading.Event()
+
+    def slow(path):
+        begun.append(path)
+        go.wait(30)
+        brain_process._AHEAD.release()
+        ended.set()
+
+    monkeypatch.setattr(brain_process, '_read_ahead', slow)
+    brain_process.start_read_ahead('first')
+    brain_process.start_read_ahead('second')
+    waited = ended.is_set()
+    go.set()
+    assert ended.wait(30) and not waited and begun == ['first']
+
+
+@windows
+def test_a_missing_index_or_no_free_thread_is_no_error(index_file, monkeypatch):
+    path, read = index_file
+    read_ahead(path.with_name('none.db'))
+
+    def refused(self):
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(threading.Thread, 'start', refused)
+    read_ahead(path)
+    assert read == []
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='the locks of SQLite end with a second handle on macOS and Linux')
 def test_the_index_is_not_opened_a_second_time_on_macos_and_linux(index_file):
-    brain_process.read_ahead(index_file[0])
+    read_ahead(index_file[0])
     assert index_file[1] == []

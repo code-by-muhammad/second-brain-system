@@ -1,6 +1,6 @@
 """Shared Basic Memory instance with a constrained file-write API."""
 from __future__ import annotations
-import asyncio, functools, hashlib, hmac, json, os, sys, threading
+import asyncio, functools, hashlib, hmac, json, os, sys
 from itertools import zip_longest
 from pathlib import Path
 import brain_settings as cfg
@@ -90,8 +90,7 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
     """Hybrid keyword/semantic search. Supply an English paraphrase for another language or script. Each result has the date its note gives, or null, and up to six more notes, mostly the newest on the subject, are added to the limit. Open source notes before making claims."""
     store.clean_text(query,1000); store.clean_text(english_query,1000)
     limit=max(1,min(limit,15)); results=[]
-    # Beside the search, which does not wait for it.
-    threading.Thread(target=brain_process.read_ahead,args=(cfg.STATE/'memory.db',),daemon=True).start()
+    brain_process.start_read_ahead(cfg.STATE/'memory.db')
     for q in dict.fromkeys([query,english_query]):
         if not q.strip(): continue
         try:

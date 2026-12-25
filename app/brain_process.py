@@ -820,19 +820,29 @@ def answer_at_normal_priority():
 _AHEAD=threading.Lock()
 
 
-def read_ahead(path):
+def start_read_ahead(path):
     """Bring a file that is read all over, such as the search index, back into Windows' file cache in one go.
 
     Other programs push it out within minutes. The search after that got it back in small pieces, one after the other:
-    3 GB of reads and 20 to 35 seconds on a 1.7 GB index, while the same file read in order takes under one second.
+    3 GB of reads and 20 to 35 seconds on a 1.7 GB index, while the same file read in order takes about one second.
+    The caller does not wait for it. A file that is still in the cache costs 0.4 seconds of one CPU core.
     Windows only: on macOS and Linux closing a second handle ends the locks SQLite holds on the file."""
     if os.name!='nt' or not _AHEAD.acquire(blocking=False):return
+    try:threading.Thread(target=_read_ahead,args=(path,),daemon=True).start()
+    except RuntimeError:_AHEAD.release()  # No thread to spare: the search goes on without it.
+
+
+def _read_ahead(path):
     try:
+        size=os.path.getsize(path)
         # Reading more than fits would push out what it has just brought in.
-        if psutil.virtual_memory().available<os.path.getsize(path):return
+        if psutil.virtual_memory().available<size:return
         block=bytearray(4*1024*1024)
         with open(path,'rb',buffering=0) as handle:
-            while handle.readinto(block):pass
+            for place in range(0,size,len(block)):
+                handle.seek(place)
+                try:handle.readinto(block)
+                except PermissionError:pass  # SQLite locks a place at 1 GiB for a moment when a last connection closes.
     except OSError:pass
     finally:_AHEAD.release()
 

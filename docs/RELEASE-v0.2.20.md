@@ -10,9 +10,9 @@ On an owner's PC with about 11,700 notes and 201,000 indexed pieces, a search to
 - Windows Task Scheduler starts the service at a low priority for CPU, disk and memory. The server now answers at normal priority, and indexes a changed note, one at a time, at that priority too. The repair, maintenance and wiki passes stay low.
 - SQLite had no statistics on the table of indexed pieces and chose a slow way through it. The index repair pass now measures that table; it takes under 0.1 seconds.
 - Only the first 256 MB of the index file was mapped into memory, and the 3,000 newest notes were read again for every search. The file is now mapped up to 2 GiB, which the system can take back at any time, and a note is read again only when its file changed. Other calls are answered while the notes are read.
-- Other programs push the index out of Windows' file cache within minutes, and the next search got it back in small pieces, one after the other. On the installed service, with the four causes above removed, that search still took 20 to 35 seconds. Each search now also reads the file once in order, beside its own work, which takes under one second on an SSD. It is left out when the free memory is smaller than the file.
+- Other programs push the index out of Windows' file cache within minutes, and the next search got it back in small pieces, one after the other. On the installed service, with the four causes above removed, that search still took 20 to 35 seconds. Each search now also reads the file once in order, beside its own work. That took 0.9 seconds on that PC's SSD, and costs 0.4 seconds of one CPU core when nothing was lost. It is left out when the free memory is smaller than the file.
 
-On that PC, with its usual programs open, 50 kept questions took 4.2 seconds at the median and 7.0 at the 95th percentile; most of them carry an `english_query`, which is a second search. The first search of a new server whose index was not in the file cache took 7 to 10 seconds, and 9 to 133 without the read-ahead. After four cancelled searches the server was idle again.
+On that PC, with its usual programs open, 50 kept questions took 4.2 seconds at the median and 7.0 at the 95th percentile; most of them carry an `english_query`, which is a second search. The first search of a new server whose index was not in the file cache took 7 to 10 seconds with the read-ahead and 18 to 133 without it, six runs each, in turns. After four cancelled searches the server was idle again.
 
 ## A kept test for search
 
@@ -56,7 +56,7 @@ An installed v0.2.16 to v0.2.19 app qualifies through its own retained, verified
 
 ## Limits
 
-- The first search after a start, or after a long pause, is slower than the next ones. The read-ahead is for Windows only: on macOS and Linux a second handle on the file, once closed, ends the locks that SQLite holds on it.
+- The first search after a start, or after a long pause, is slower than the next ones. The read-ahead is for Windows only: on macOS and Linux a second handle on the file, once closed, ends the locks that SQLite holds on it. It was not measured on a hard disk.
 - A search that its client gave up on still uses the server until it ends.
 - A renamed or deleted note still pauses the sync until a person reviews it; it is now named and announced. After the computer was off or asleep for hours, `sync_notice` can appear until the first pass, about 20 minutes.
 - A PDF without binary content that was checked out with other line ends by an earlier version, or by a clone without `core.autocrlf=false`, pauses the sync when another device changes that same file. The pause names it and says that only its line ends differ; `git --literal-pathspecs checkout -- "<file>"` in the notes folder puts the shared one back, and the sync goes on. Keep a copy first if you changed those line ends yourself.

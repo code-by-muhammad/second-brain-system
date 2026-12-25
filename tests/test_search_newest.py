@@ -6,7 +6,6 @@ import json
 from itertools import zip_longest
 import os
 from pathlib import Path
-import threading
 import time
 from types import SimpleNamespace
 
@@ -32,7 +31,7 @@ def search_function(indexed, english=()):
                              if (store.VAULT / path).exists() else ''} for path in paths][:request['page_size']]}
 
     scope = {'store': store, 'json': json, 'search_notes': search_notes, 'zip_longest': zip_longest, 'anyio': anyio,
-             'threading': threading, 'cfg': cfg, 'brain_process': SimpleNamespace(read_ahead=lambda path: None)}
+             'cfg': cfg, 'brain_process': SimpleNamespace(start_read_ahead=lambda path: None)}
     exec(compile(ast.Module([node], []), str(SERVER), 'exec'), scope)
     return lambda *args: asyncio.run(scope['brain_search'](*args))
 
