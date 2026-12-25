@@ -1,6 +1,6 @@
 """Shared Basic Memory instance with a constrained file-write API."""
 from __future__ import annotations
-import asyncio, hashlib, hmac, json, os, sys
+import asyncio, functools, hashlib, hmac, json, os, sys
 from itertools import zip_longest
 from pathlib import Path
 import brain_settings as cfg
@@ -37,8 +37,10 @@ import brain_process
 # Read once, at start: reading it holds a copy of the supervisor's job handle, and a copy held while the supervisor
 # exits keeps the job's processes alive until it is closed. The limit and this process's membership cannot change.
 brain_process.SERVER_LIMIT=brain_process.memory_guard()['process_limit_bytes']
+brain_process.answer_at_normal_priority()
 from fastmcp.server.auth import TokenVerifier, AccessToken
 import brain_store as store
+import anyio
 
 class LocalTokenVerifier(TokenVerifier):
     def __init__(self):
@@ -69,7 +71,19 @@ def brain_context() -> dict:
         except FileNotFoundError: result[key]={'status':'not yet created'}
     return result
 
+def uncancelled(tool):
+    """Let a call that its client gave up on run to its end.
+
+    Cancelling a search inside its database step leaves a session that never finishes closing (SQLAlchemy 2.1.4 with
+    aiosqlite 0.22.1), and the cancellation is then delivered again on every turn of the event loop: one CPU core stays
+    busy until the server restarts, and every later search takes about three times as long."""
+    @functools.wraps(tool)
+    async def run(*args,**kwargs):
+        with anyio.CancelScope(shield=True):return await tool(*args,**kwargs)
+    return run
+
 @mcp.tool(annotations={'readOnlyHint':True,'openWorldHint':False})
+@uncancelled
 async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
     """Hybrid keyword/semantic search. Supply an English paraphrase for another language or script. Each result has the date its note gives, or null, and up to six more notes, mostly the newest on the subject, are added to the limit. Open source notes before making claims."""
     store.clean_text(query,1000); store.clean_text(english_query,1000)
@@ -97,7 +111,8 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
             row=fused.setdefault(hit['path'],{**hit,'fusion_score':0})
             row['fusion_score']+=1/(30+rank)
     ranked=sorted(fused.values(),key=lambda h:-h['fusion_score'])[:limit]
-    fresh=store.fresh_search(english_query or query,limit,fused)
+    # In a thread: other calls are answered while the files are read.
+    fresh=await anyio.to_thread.run_sync(store.fresh_search,english_query or query,limit,fused)
     # On top of the limit: the newest notes on the subject, so an old answer does not hide a newer one, and the best
     # worded note the index did not return. The index hits inside the limit keep their order. Other files only
     # fill what the index left open.

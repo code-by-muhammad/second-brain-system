@@ -36,6 +36,7 @@ def test_current_config_load_uses_caps_and_preserves_bytes(monkeypatch, tmp_path
     stale.write_bytes(b'stale temporary file')
     env = cfg.environment()
     assert 'BASIC_MEMORY_MCP_PROJECT' not in env
+    assert env['BASIC_MEMORY_SQLITE_MMAP_SIZE'] == '2147418112'
     expected = {**cfg.SEARCH_MEMORY_LIMITS, 'index_batch_size': 3}
     assert load_config(env) == expected
     assert path.read_bytes() == original

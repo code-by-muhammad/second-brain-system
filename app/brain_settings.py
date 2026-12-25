@@ -112,6 +112,9 @@ def environment():
     for key in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'NUMEXPR_NUM_THREADS'):
         env[key] = '1'
     env['TOKENIZERS_PARALLELISM'] = 'false'
+    # SQLite's own compiled-in maximum. Below the size of the index file each search makes hundreds of thousands of
+    # small reads: 334,000 measured on a 1.7 GB index, 6,000 with the file mapped. It is file cache, not private memory.
+    env['BASIC_MEMORY_SQLITE_MMAP_SIZE'] = str(0x7fff0000)
     return env
 
 def require_maintainer():

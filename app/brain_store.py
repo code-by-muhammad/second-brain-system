@@ -293,6 +293,10 @@ def update_current(path:str,title:str,content:str,source_paths:list[str],expecte
 # A search reads this many of the newest files itself; the index covers every note. Reading the whole vault took
 # 12 to 16 seconds a search on 24 Dec 2026, and past a limit it dropped notes by folder order, not by age.
 FRESH_FILES = 3000
+# The text of the files the last search read, by path, with the file facts it was read at. Checking and reading 3,000
+# files took 3 of the 5 seconds of a search. A file whose facts changed, or that is a link now, is checked and read again.
+_KEPT = {}
+def _facts(info):return info.st_mode,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns
 _WIKI = '02-areas/ai-memory/wiki/'
 # These pages name many subjects or carry the time they were compiled, so they are never the newest note on one.
 def _listed(rel):return rel.casefold().startswith(('05-daily/','maps/',_WIKI))
@@ -376,9 +380,10 @@ def _newest(rows,words,files):
 
 
 def fresh_search(query:str,limit:int=6,indexed=()):
+    global _KEPT
     clean_text(query,1000)
     words=_subject(query) or _subject(query,())
-    rows=[];dates={};known={};started=time.monotonic();files=0;total=0;skipped=0;reason=None
+    rows=[];dates={};known={};kept={};started=time.monotonic();files=0;total=0;skipped=0;reason=None
     def check(seconds=10):
         if time.monotonic()-started>=seconds:raise WalkLimit('fresh_search_time_limit')
     def errors(error):
@@ -395,17 +400,22 @@ def fresh_search(query:str,limit:int=6,indexed=()):
                 for name in names:
                     if name.lower().endswith('.md') and not name.startswith('.'):
                         check(5)
-                        try:newest.append((os.lstat(parent/name).st_mtime,parent/name))
+                        try:newest.append((os.lstat(parent/name),parent/name))
                         except OSError:skipped+=1
         except WalkLimit as error:reason=str(error)
-        for _,path in sorted(newest,key=lambda item:item[0],reverse=True):yield path
-    def read(p):
+        for info,path in sorted(newest,key=lambda item:item[0].st_mtime,reverse=True):yield path,info
+    def read(p,seen=None):
         nonlocal total
-        check();info=_scannable(p)
-        if total+info.st_size>64*1024*1024:raise WalkLimit('fresh_search_byte_limit')
-        raw=_note_bytes(p);total+=len(raw)
+        check();old=_KEPT.get(p)
+        if seen is not None and old and old[0]==_facts(seen):info=seen;_,size,rel,text=old
+        else:
+            info=_scannable(p);size=info.st_size
+            if total+size>64*1024*1024:raise WalkLimit('fresh_search_byte_limit')
+            raw=_note_bytes(p);size=len(raw);rel=p.relative_to(VAULT).as_posix();text=_plain(raw)
+        total+=size
         if total>64*1024*1024:raise WalkLimit('fresh_search_byte_limit')
-        rel=p.relative_to(VAULT).as_posix();text=_plain(raw);when,dates[rel]=_written(rel,text)
+        if seen is not None:kept[p]=(_facts(seen),size,rel,text)
+        when,dates[rel]=_written(rel,text)
         return rel,info,text,when
     try:
       # First the index hits, for their dates. Only the scanned files decide what is newest on the subject.
@@ -414,13 +424,13 @@ def fresh_search(query:str,limit:int=6,indexed=()):
         try:known[VAULT/rel]=read(VAULT/rel)
         except WalkLimit:raise
         except (OSError,ValueError,UnicodeError):continue
-      for p in paths():
+      for p,seen in paths():
         try:
             check()
             if p not in known:
                 files+=1
                 if files>FRESH_FILES:raise WalkLimit('fresh_search_file_limit')
-            rel,info,text,when=known.get(p) or read(p)
+            rel,info,text,when=known.get(p) or read(p,seen)
             low=text.lower()
             named={t for t,(_,pattern) in words.items() if pattern.search(p.stem)}
             inside={t for t,(base,pattern) in words.items() if base in low and pattern.search(text)};has=named|inside
@@ -430,6 +440,7 @@ def fresh_search(query:str,limit:int=6,indexed=()):
         except WalkLimit:raise
         except (OSError,ValueError,UnicodeError):skipped+=1;continue
     except WalkLimit as error:reason=str(error)
+    _KEPT=kept
     best=sorted((row for row,_,_ in rows),key=lambda x:(-x['matches'],-x['mtime']))
     # The best worded note the index did not return, which it may not have yet.
     unindexed=next((row for row in best if row['path'] not in indexed and not _listed(row['path'])),None)

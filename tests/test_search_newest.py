@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import time
 
+import anyio
 import pytest
 
 import brain_store as store
@@ -27,7 +28,7 @@ def search_function(indexed, english=()):
         return {'results': [{'file_path': path, 'title': path, 'score': 1.0, 'content': (store.VAULT / path).read_text(encoding='utf-8')
                              if (store.VAULT / path).exists() else ''} for path in paths][:request['page_size']]}
 
-    scope = {'store': store, 'json': json, 'search_notes': search_notes, 'zip_longest': zip_longest}
+    scope = {'store': store, 'json': json, 'search_notes': search_notes, 'zip_longest': zip_longest, 'anyio': anyio}
     exec(compile(ast.Module([node], []), str(SERVER), 'exec'), scope)
     return lambda *args: asyncio.run(scope['brain_search'](*args))
 

@@ -801,6 +801,21 @@ def _supervisor_limit():
 SERVER_LIMIT=None  # What brain_server read at its start, for brain_health to report without reading the job again.
 
 
+def answer_at_normal_priority():
+    """Give this process normal CPU, disk and memory priority on Windows; the caller is the one that answers people.
+
+    Task Scheduler starts the service at low priority, its default for a task, and every child inherits that. The same
+    search took 6 seconds at normal and 17 to 24 at low priority. Indexing and maintenance stay low. A refusal changes
+    nothing: the process goes on at the priority it has."""
+    if os.name!='nt':return
+    me=psutil.Process()
+    try:me.nice(psutil.NORMAL_PRIORITY_CLASS);me.ionice(psutil.IOPRIO_NORMAL)
+    except psutil.Error:pass
+    kernel=ctypes.WinDLL('kernel32');kernel.GetCurrentProcess.restype=wt.HANDLE
+    # ProcessMemoryPriority, MEMORY_PRIORITY_NORMAL: pages of a low priority process leave the file cache first.
+    kernel.SetProcessInformation(wt.HANDLE(kernel.GetCurrentProcess()),0,ctypes.byref(wt.ULONG(5)),4)
+
+
 def memory_guard(limit=None):
     """What brain_health reports: whether this process carries the search-refresh patch and a memory limit.
 
