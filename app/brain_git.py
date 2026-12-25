@@ -572,7 +572,7 @@ def sync(vault=None):
             if staged_paths(): return 'paused: existing staged changes preserved'
             if pause:=casing_pause(check_windows=False): return pause
             candidates=git('ls-files','--modified','--others','--exclude-standard','-z').stdout.split('\0')
-            eligible=[]; archives={}; attachments=[]; room=None; tracked={}
+            eligible=[]; archives={}; attachments=[]; room=None; known=()
             for rel in dict.fromkeys(candidates):
                 if not rel: continue
                 if rel.split('/')[0] not in FOLDERS or not rel.lower().endswith('.md'):
@@ -580,8 +580,10 @@ def sync(vault=None):
                     if room is None:
                         # No new file while an earlier push is still waiting, so a push that is too slow cannot grow.
                         waiting=git('rev-list','--count','@{upstream}..HEAD',check=False).stdout.strip()
-                        room=ATTACHMENT_BYTES if waiting in ('','0') else 0; tracked=index_entries()
-                    if reason is None and rel not in tracked:
+                        room=ATTACHMENT_BYTES if waiting in ('','0') else 0
+                        # A file that another device has sent already never waits: untracked, it would stop every merge.
+                        known={*index_entries(),*git('ls-tree','-r','-z','--name-only','@{upstream}',check=False).stdout.split('\0')}
+                    if reason is None and rel not in known:
                         size=(vault/rel).stat().st_size
                         if size>room: reason='follows in a later pass'
                         else: room-=size

@@ -163,7 +163,7 @@
     "app/brain_client.py": "520a4349d701d1ba80575c016505ea309ad4fcf7d2767ce35b598f34eded2e28",
     "app/brain_connection.py": "1d6e32d928032f60173c765a12829d8bcc05ea86bcf95e46017034bcc727a061",
     "app/brain_eval.py": "0e9507ff713bfcf11c0cc2a3cffc407595f5ccab567ef454939f80a4eb634062",
-    "app/brain_git.py": "8c68fa010c2a26cb261648dcb0a3e5e257524bacd6cfdb5cd83786685438d7af",
+    "app/brain_git.py": "39d09719aa51c2aa8f7fa418d5ea7683e562cb8c04340c945ae50932ad764ede",
     "app/brain_hooks.py": "cc1623457ebe2c33cbee6b208a18374d4fda3242c75239d53764f37a23882437",
     "app/brain_index.py": "a3160700bb3884998036cc16c13b9a6e242b1d22af898aac6009bf9799b60f9a",
     "app/brain_index_bootstrap.py": "93c8d1fe3341475d0c3945e99980c39a1dc5d312625b6fff2c860f10292b8844",

@@ -153,11 +153,11 @@ def test_unsupported_platform_abandon_is_refused_before_any_recovery_write(initi
     assert journal.read_bytes()==b'Preserve incomplete private recovery evidence'
 
 @pytest.mark.parametrize('diverged',[False,True])
-@pytest.mark.parametrize('case',['direct','file-to-directory','directory-to-file','case-alias','ignore-change','hidden-untracked','nested-repo'])
+@pytest.mark.parametrize('case',['direct','file-to-directory','directory-to-file','case-alias','ignore-change','nested-repo'])
 def test_actual_git_preserves_ignored_device_local_file_during_receive(brain,tmp_path,isolated_git,diverged,case):
     vault,_=brain;remote=tmp_path/'remote.git';peer=tmp_path/'peer'
     _init(remote,isolated_git,bare=True);_init(vault,isolated_git)
-    (vault/'.gitignore').write_text('' if case=='hidden-untracked' else 'Attachments/\n');note=vault/'01-Projects/Source.md';note.parent.mkdir();note.write_text('baseline')
+    (vault/'.gitignore').write_text('Attachments/\n');note=vault/'01-Projects/Source.md';note.parent.mkdir();note.write_text('baseline')
     _raw(vault,'add','.');_raw(vault,'commit','-m','baseline');_raw(vault,'remote','add','origin',str(remote));_raw(vault,'push','-u','origin','HEAD')
     _raw(tmp_path,'clone','--branch','main',str(remote),str(peer))
     _raw(peer,'config','user.name','Synthetic');_raw(peer,'config','user.email','synthetic@example.invalid');_raw(peer,'config','commit.gpgsign','false')
@@ -169,14 +169,11 @@ def test_actual_git_preserves_ignored_device_local_file_during_receive(brain,tmp
     _raw(peer,'commit','-m','external attachment');_raw(peer,'push','origin','HEAD:refs/heads/main')
     local=vault/local_name;local.parent.mkdir(parents=True);local.write_bytes(b'device-local original')
     if case=='nested-repo':_raw(local.parent,'init')
-    if case=='hidden-untracked':_raw(vault,'config','status.showUntrackedFiles','no')
     _raw(vault,'config','pull.twohead','resolve') # auto merge must explicitly match the screened ort tree
     if diverged:note.write_text('local committed update');_raw(vault,'add','01-Projects/Source.md');_raw(vault,'commit','-m','local diverged')
     head=_raw(vault,'rev-parse','HEAD');index=_raw(vault,'ls-files','--stage');upstream=_raw(remote,'rev-parse','refs/heads/main')
     status=_raw(vault,'status','--porcelain');other=(note.read_bytes(),(vault/'.gitignore').read_bytes())
-    if case=='hidden-untracked':assert git.sync(vault).startswith('paused: other local changes')
-    else:
-        with pytest.raises(git.GitSyncError,match='Untracked local path'):git.sync(vault)
+    with pytest.raises(git.GitSyncError,match='Untracked local path'):git.sync(vault)
     assert local.read_bytes()==b'device-local original' and _raw(vault,'rev-parse','HEAD')==head
     assert _raw(vault,'ls-files','--stage')==index and _raw(remote,'rev-parse','refs/heads/main')==upstream
     assert _raw(vault,'status','--porcelain')==status and (note.read_bytes(),(vault/'.gitignore').read_bytes())==other

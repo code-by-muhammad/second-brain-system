@@ -221,8 +221,9 @@ def test_legacy_grafts_are_preserved_and_block_receive(brain,tmp_path,isolated_g
     with pytest.raises(g.GitSyncError,match='grafts'):g.sync(vault)
     assert path.read_bytes()==head and _raw(vault,'rev-parse','HEAD')==head and not (state/'git-sync-hold.json').exists()
 
-def test_hidden_noncolliding_untracked_file_pauses_before_checkout(brain,tmp_path,isolated_git):
+def test_hidden_noncolliding_untracked_file_stays_while_the_notes_are_synchronized(brain,tmp_path,isolated_git):
     vault,state,_=pair(brain,tmp_path,isolated_git,False);_raw(vault,'config','status.showUntrackedFiles','no')
-    local=vault/'Local.bin';local.write_bytes(b'owner original');head=_raw(vault,'rev-parse','HEAD')
-    assert g.sync(vault).startswith('paused: other local changes')
-    assert not (state/'git-sync-hold.json').exists() and _raw(vault,'rev-parse','HEAD')==head and local.read_bytes()==b'owner original'
+    local=vault/'Local.bin';local.write_bytes(b'owner original')
+    assert g.sync(vault)=='synced; 1 file stays on this device only: "Local.bin" (outside the shared folders)'
+    assert not (state/'git-sync-hold.json').exists() and (vault/'01-Projects/Peer.md').read_text()=='peer source'
+    assert local.read_bytes()==b'owner original' and b'Local.bin' not in _raw(vault,'ls-files')

@@ -171,7 +171,7 @@ def test_r135_sync_requests_bounded_decoded_characters_before_loading_tiny_origi
     assert requests and result.startswith('paused: other local changes')
     assert any(command[0] == 'add' for command in calls)
     assert calls.index(['rev-parse', '--git-path', 'info/grafts']) < next(i for i, command in enumerate(calls) if command[0] == 'add')
-    assert ['status', '--porcelain', '--untracked-files=all'] in calls
+    assert ['status', '--porcelain', '-z', '--untracked-files=all'] in calls
     assert not (s.VAULT / '.git/info/grafts').exists()
     with io.open(path, 'rb') as stream:
         assert stream.read(len(raw) + 1) == raw

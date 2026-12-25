@@ -60,6 +60,42 @@ def test_new_attachments_go_in_portions_and_wait_for_an_unfinished_push(brain, t
     assert brain_git.sync(a) == 'synced'
 
 
+def test_the_same_pictures_on_two_devices_meet_although_one_is_ahead(brain, tmp_path, monkeypatch):
+    monkeypatch.setattr(brain_git, 'ATTACHMENT_BYTES', 3000)
+    a, b = pair(tmp_path)
+    for name in '1234':
+        put(a, f'Attachments/{name}.png'), put(b, f'Attachments/{name}.png')
+    for _ in '123':
+        brain_git.sync(a)
+    put(b, '01-Projects/Initial.md', b'Written on the other device.\n')
+    outcomes = []
+    for _ in range(3):
+        try:
+            outcomes.append(brain_git.sync(b))
+        except brain_git.GitSyncError as error:
+            outcomes.append(str(error))
+    assert outcomes[-1] == 'synced', outcomes
+    assert brain_git.sync(a) == 'synced' and (a / '01-Projects/Initial.md').read_bytes() == b'Written on the other device.\n'
+
+
+@pytest.mark.parametrize('ahead', [False, True])
+def test_two_different_pictures_of_one_name_wait_for_a_person_and_both_stay(brain, tmp_path, ahead):
+    a, b = pair(tmp_path)
+    put(a, 'Attachments/Picture.png')
+    assert brain_git.sync(a) == 'synced'
+    local = put(b, 'Attachments/Picture.png', PICTURE[::-1])
+    git(b, 'config', 'status.showUntrackedFiles', 'no')
+    if ahead:
+        put(b, '01-Projects/Initial.md', b'Committed here, not pushed yet.\n')
+        git(b, 'commit', '-am', 'waiting')
+        with pytest.raises(brain_git.GitSyncError, match='Untracked local path "Attachments/Picture.png"'):
+            brain_git.sync(b)
+    for _ in '12':
+        assert brain_git.sync(b) == 'paused: conflicting device edits; originals preserved for review'
+    assert local.read_bytes() == PICTURE[::-1] and (a / 'Attachments/Picture.png').read_bytes() == PICTURE
+    assert brain_git.sync(a) == 'synced'
+
+
 @pytest.mark.parametrize('relative', ['Attachments/Picture.png', '01-Projects/Initial.md'])
 def test_a_deletion_still_waits_for_a_person_and_is_named(brain, tmp_path, relative):
     a, b = pair(tmp_path)
