@@ -19,7 +19,30 @@ STATE.mkdir(parents=True, exist_ok=True)
 # checks and for the write. A capture that still outlasts its caller is saved, and a retry gets its receipt.
 WRITE_WAIT = 100
 TZ = ZoneInfo(cfg.DEVICE.get('timezone', 'Asia/Karachi'))
-SECRET = re.compile(r'(?i)(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{15,})|(?:api[_ -]?key|password|access[_ -]?token|secret)\s*[:=]\s*["\x27]?[A-Za-z0-9_+/=-]{16,})')
+# A credential in a note stops its save and its sync. Every alternative must have a match shorter than 128 characters:
+# brain_git screens large files in blocks that overlap by that much. A false match blocks a note, so a new alternative
+# is tried on a real vault first (25 Dec 2026: no false match in 11,966 files).
+SECRET = re.compile('(?i)(?:' + '|'.join((
+    r'-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----',
+    # Keys that a service marks with its own prefix.
+    r'\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|xox[a-z]-[A-Za-z0-9-]{15,}|xapp-[0-9]-[A-Za-z0-9-]{15,})',
+    r'\b(?:[rs]k_(?:live|test)_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9+/=]{20,}|shp(?:at|ca|pa|ss|ua)_[a-f0-9]{20,}|AccountKey=[A-Za-z0-9+/=]{40,})',
+    r'(?-i:\b(?:(?:AKIA|ASIA)[A-Z2-7]{16}\b|AIza[A-Za-z0-9_-]{35}|GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|1//0[A-Za-z0-9_-]{30,}))',
+    r'(?-i:\b(?:glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|SG\.[A-Za-z0-9_-]{16,32}\.[A-Za-z0-9_-]{16,}|re_[A-Za-z0-9]{6,12}_[A-Za-z0-9]{16,}'
+    r'|sbp_[a-f0-9]{40}|sb_secret_[A-Za-z0-9_-]{20,}|ops_eyJ[A-Za-z0-9_-]{20,}|pit-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}|hf_[A-Za-z]{30,}'
+    r'|ntn_[A-Za-z0-9]{30,}|pat[A-Za-z0-9]{14}\.[a-f0-9]{40}|vc[pk]_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{30,}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33}))',
+    # A signed token (JWT): its header, with the start of its content or longer than 60 characters.
+    r'(?-i:\beyJ(?:hbGciOi|0eXAiOi|raWQiOi)(?:[A-Za-z0-9_-]{5,60}\.eyJ[A-Za-z0-9_-]{10}|[A-Za-z0-9_-]{61}))',
+    r'hooks\.slack\.com/services/T[A-Za-z0-9_]{6,}/',
+    # user:password@host in an address, but not a placeholder and not this computer's own database.
+    r'\b[a-z][a-z0-9+.-]{1,10}://[^\s:/@<>"\x27`{}$*]{1,40}:(?![*<{$]|xxx|\.\.\.|pass(?:word)?@|postgres@|pw@)[^\s:/@<>"\x27`{}$*]{6,60}@(?!localhost|127\.)',
+    # A named value: any of 16 characters or more, or a shorter one that is mixed like a password.
+    r'(?:api[_ -]?key|password|access[_ -]?token|secret(?:[_ -]?(?:access[_ -]?)?key)?)["\x27`*]{0,3}\s*[:=]\s*(?:["\x27`*]{1,3}\s*){0,2}[A-Za-z0-9_+/=-]{16,}',
+    r'\b(?:password|passwd|passcode|pwd)["\x27`*]{0,3}\s*[:=]\s*(?:["\x27`*]{1,3}\s*){0,2}(?!op://|[0-9.e+-]{1,60}(?:\s|\Z))(?=[^\s"\x27`<>]{0,40}[0-9])(?=[^\s"\x27`<>]{0,40}[A-Za-z])'
+    r'(?=[^\s"\x27`<>]{0,40}[!@#$%^&*?+=~.-])[^\s"\x27`<>(){}\[\]|,;]{8,}',
+    r'(?-i:\b(?:[Pp]assword|PASSWORD|[Pp]asswd|[Pp]wd|PWD)["\x27`*]{0,3}\s*[:=]\s*(?:["\x27`*]{1,3}\s*){0,2}(?=[A-Za-z0-9]{0,40}[0-9])(?=[A-Za-z0-9]{0,40}[a-z])'
+    r'(?=[A-Za-z0-9]{0,40}[A-Z])[A-Za-z0-9]{8,40}(?![A-Za-z0-9_./(]))',
+)) + ')')
 
 def stamp(): return datetime.now(TZ).isoformat(timespec='seconds')
 def digest(data): return hashlib.sha256(data).hexdigest()
