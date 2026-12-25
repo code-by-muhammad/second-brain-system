@@ -1,4 +1,5 @@
 """Pictures, canvases and bases travel with the notes; a file that cannot travel no longer stops them."""
+import json
 import os
 from pathlib import Path
 
@@ -66,6 +67,30 @@ def test_a_known_file_that_grew_too_large_stays_as_it_is_and_the_notes_go_on(bra
     for _ in '12':
         assert brain_git.sync(a) == 'paused: conflicting device edits; originals preserved for review: "Attachments/Clip.mp4" (too large)'
     assert grown.read_bytes() == b'x' * 3001 and not brain_git._hold_path().exists()
+
+
+@pytest.mark.parametrize('relative, content', [
+    ('01-Projects/Board.canvas', json.dumps({'nodes': [{'text': 'Server\npassword: ' + 'Hunter2' + '!xyz'}]})),
+    ('01-Projects/Board.canvas', json.dumps({'nodes': [{'text': 'api_key: "' + 'AbCdEf01' * 3 + '"'}]})),
+    ('01-Projects/Drawing.svg', '<svg><text>api_key: &quot;' + 'AbCdEf01' * 3 + '&quot;</text></svg>'),
+    ('01-Projects/Open.base', 'note: "Server\\npassword: ' + 'Hunter2' + '!xyz"\n')])
+def test_a_credential_is_found_behind_the_escapes_of_a_canvas_and_a_drawing(brain, tmp_path, relative, content):
+    a, b = pair(tmp_path)
+    put(a, relative, content.encode())
+    assert 'possible credential' in brain_git.sync(a)
+    assert brain_git.sync(b) == 'synced' and not (b / relative).exists()
+
+
+def test_a_changed_file_outside_the_note_folders_still_waits_for_the_owner(brain, tmp_path):
+    a, b = pair(tmp_path)
+    put(a, '.gitignore', b'Attachments/**\n')
+    git(a, 'add', '.')
+    git(a, 'commit', '-m', 'rules')
+    assert brain_git.sync(a) == 'synced' == brain_git.sync(b)
+    put(a, '.gitignore', b'')
+    assert brain_git.sync(a).startswith('paused: ') and '".gitignore"' in brain_git.sync(a)
+    git(a, 'commit', '-am', 'the owner allows attachments')
+    assert brain_git.sync(a) == 'synced' == brain_git.sync(b) and (b / '.gitignore').read_bytes() == b''
 
 
 TEXT_PDF = b'%PDF-1.4\n' + b''.join(b'%d 0 obj\n' % n for n in range(30)) + b'%%EOF\n'

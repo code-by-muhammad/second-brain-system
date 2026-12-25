@@ -60,6 +60,11 @@ def test_every_kind_is_recognised_within_the_overlap_of_two_blocks(name):
     assert any(store.SECRET.search(text[start:start + 127]) for start in range(max(1, len(text) - 126)))
 
 
+def test_no_label_makes_a_key_header_longer_than_the_overlap():
+    header = '-----BEGIN ' + '{} PRIVATE KEY-----'
+    assert store.SECRET.search(header.format('A' * 20 + ' ' + 'B' * 20)) and not store.SECRET.search(header.format('A' * 101))
+
+
 @pytest.mark.parametrize('piece', ['a', ' ', 'password: ', 'eyJ' + 'hbGciOi', 'http://a:', '-----BEGIN A A A ', '1.', "password: ' "])
 def test_a_long_hostile_text_is_read_in_linear_time(piece):
     import time

@@ -1,6 +1,7 @@
 """Serialize index/worktree changes; let captures proceed during Git network I/O."""
 import codecs
 import hashlib
+import html
 import io
 import json
 import os
@@ -165,6 +166,15 @@ def _run_git(command,**kwargs):
             raise GitSyncError('Windows Git process containment could not be verified; local changes preserved. Inspect the local Windows process environment before retrying.') from exc
     return subprocess.run(command,**kwargs)
 
+def _screen_text_file(text):
+    """Refuse a credential in a canvas, a base or a drawing, also when the escapes of JSON, YAML or XML hide it."""
+    s.clean_text(text,NOTE_CHARACTER_LIMIT)
+    strings=[]
+    for found in re.finditer(r'"[^"\\]*(?:\\.[^"\\]*)*(?:"|\Z)',text,re.S):
+        try:strings.append(json.loads(found[0],strict=False))
+        except ValueError:pass
+    if any(s.SECRET.search(plain) for plain in ('\n'.join(strings),html.unescape(text))):raise ValueError('Possible credential detected.')
+
 def _attachment_refusal(vault,relative):
     """Why a file that is not a note stays on this device; None when it can be synchronized."""
     suffix=Path(relative).suffix.lower()
@@ -176,7 +186,7 @@ def _attachment_refusal(vault,relative):
     try:
         if not target.is_file(): return 'not a file'
         if target.stat().st_size>(NOTE_CHARACTER_LIMIT if suffix in TEXT_FILES else ATTACHMENT_BYTES): return 'too large'
-        if suffix in TEXT_FILES: s.clean_text(target.read_text(encoding='utf-8'),NOTE_CHARACTER_LIMIT)
+        if suffix in TEXT_FILES: _screen_text_file(target.read_text(encoding='utf-8'))
     except (OSError,UnicodeError): return 'could not be read'
     except ValueError: return 'possible credential or invalid characters'
 
@@ -557,9 +567,9 @@ def sync(vault=None):
 
     left={}  # Files that are not notes and stay as they are on this device in this pass, with the reason.
     def unshared():
-        """Local changes that stop a merge: all of them, except new and changed files in left."""
+        """Local changes that stop a merge: all of them, except files in left that are new, or changed but of a kind that travels."""
         return [row[3:] for row in git('status','--porcelain','-z','--untracked-files=all').stdout.split('\0')
-                if row and not (row[:3] in ('?? ',' M ') and row[3:] in left)]
+                if row and not (row[3:] in left and (row[:3]=='?? ' or row[:3]==' M ' and left[row[3:]] not in ('outside the shared folders','file type')))]
 
     def undo_owned_staging(owned):
         # A hook or external Git client may stage other files (or a new version of
@@ -570,7 +580,7 @@ def sync(vault=None):
             git('reset','--pathspec-from-file=-','--pathspec-file-nul',input=paths_input(unchanged))
 
     def validate_note(rel,text):
-        try: s.clean_text(text,NOTE_CHARACTER_LIMIT)
+        try: _screen_text_file(text) if Path(rel).suffix.lower() in TEXT_FILES else s.clean_text(text,NOTE_CHARACTER_LIMIT)
         except ValueError as exc:
             reason='possible credential; redact before syncing' if s.SECRET.search(text) else 'invalid characters or note exceeds the allowed size'
             raise GitSyncError('Note '+_note_locator(rel)+' blocks sync: '+reason+'. Original preserved.') from exc

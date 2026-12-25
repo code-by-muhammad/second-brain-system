@@ -250,8 +250,10 @@ def _daily_link(p,raw,meta,when):
 
 def _last_synced(now):
     """When the notes last reached the other devices, from the pass before; a device without one starts its clock now."""
-    try: return s.bounded_json_file(s.STATE/'maintenance-status.json',1_000_000).get('synced_at') or now
-    except (OSError,ValueError,RecursionError,AttributeError): return now
+    try:
+        last=s.bounded_json_file(s.STATE/'maintenance-status.json',1_000_000).get('synced_at')
+        return last if datetime.fromisoformat(last)<=datetime.fromisoformat(now) else now
+    except (OSError,ValueError,TypeError,RecursionError,AttributeError): return now
 
 def maintenance(sync=True):
     status={'at':s.stamp(),'status':'running','stage':'starting','captures_linked':0,'review':[],'git':'pending' if sync else 'not requested'}

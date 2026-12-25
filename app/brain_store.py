@@ -23,7 +23,7 @@ TZ = ZoneInfo(cfg.DEVICE.get('timezone', 'Asia/Karachi'))
 # brain_git screens large files in blocks that overlap by that much. A false match blocks a note, so a new alternative
 # is tried on a real vault first (25 Dec 2026: no false match in 11,966 files).
 SECRET = re.compile('(?i)(?:' + '|'.join((
-    r'-----BEGIN (?:[A-Z0-9]+ ){0,3}PRIVATE KEY(?: BLOCK)?-----',
+    r'-----BEGIN (?:[A-Z0-9]{1,20} ){0,3}PRIVATE KEY(?: BLOCK)?-----',
     # Keys that a service marks with its own prefix.
     r'\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|xox[a-z]-[A-Za-z0-9-]{15,}|xapp-[0-9]-[A-Za-z0-9-]{15,})',
     r'\b(?:[rs]k_(?:live|test)_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9+/=]{20,}|shp(?:at|ca|pa|ss|ua)_[a-f0-9]{20,}|AccountKey=[A-Za-z0-9+/=]{40,})',

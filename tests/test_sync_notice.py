@@ -57,6 +57,16 @@ def test_context_and_a_saved_milestone_carry_the_notice(brain):
     assert 'conflicting device edits' in scope['brain_context']()['sync_notice']
 
 
+@pytest.mark.parametrize('value', ['never', '2099-01-01T00:00:00+05:00', '2026-01-01T00:00:00', 7])
+def test_a_damaged_time_of_the_last_sync_starts_the_clock_again(brain, value):
+    (store.STATE / 'maintenance-status.json').write_text(json.dumps({'git': 'paused', 'synced_at': value}))
+    now = store.stamp()
+    assert maintenance._last_synced(now) == now
+    earlier = '2026-12-01T00:00:00+05:00'
+    (store.STATE / 'maintenance-status.json').write_text(json.dumps({'git': 'paused', 'synced_at': earlier}))
+    assert maintenance._last_synced(now) == earlier
+
+
 def test_a_pass_keeps_the_time_of_the_last_one_that_worked(brain, monkeypatch):
     import brain_git
     monkeypatch.setattr(brain_git, 'sync', lambda: 'paused: conflicting device edits; originals preserved for review')

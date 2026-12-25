@@ -185,9 +185,9 @@ An additional device for the same notes:
 
 What is synchronized:
 
-- [ ] Notes in the shared folders, and the other files Obsidian opens: bases, canvases, pictures, PDF, sound and video, in the shared folders or in `Attachments`. One file may be 20 MB (a base, canvas or SVG 2 MB), and one pass takes 20 MB of new files, so many pictures follow over several passes. Files that the `.gitignore` of the notes names are never synchronized: a brain that was started before v0.2.20 has a line `Attachments/**` there; remove it on one device when you want its pictures on all of them.
+- [ ] Notes in the shared folders, and the other files Obsidian opens: bases, canvases, pictures, PDF, sound and video, in the shared folders or in `Attachments`. One file may be 20 MB (a base, canvas or SVG 2 MB), and one pass takes 20 MB of new files, so many pictures follow over several passes. Files that the `.gitignore` of the notes names are never synchronized: a brain that was started before v0.2.20 has a line `Attachments/**` there; when you want its pictures on all devices, remove it on one of them and commit that change yourself; the next sync sends it.
 - [ ] Any other new file stays on the device where it is, and the notes go on. The "notes sync" line then says "synced; 1 file stays on this device only" with its name and the reason.
-- [ ] A deleted or renamed note or file stops the sync until you commit it yourself, so that a mistake does not reach the other devices. So do two different versions of one file. After three hours without a sync every assistant on that device tells you so and gives the reason.
+- [ ] A deleted or renamed note or file, and a change to a shared file outside the note folders such as `.gitignore`, stops the sync until you commit it yourself, so that a mistake does not reach the other devices. So do two different versions of one file. After three hours without a sync every assistant on that device tells you so and gives the reason.
 - [ ] Pictures, PDF, sound and video are not read for passwords or keys. Do not keep a picture of one in the notes.
 
 Restore the notes on a new computer, or check that you could:
