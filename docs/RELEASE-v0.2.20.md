@@ -1,0 +1,66 @@
+# v0.2.20 release candidate
+
+Six improvements to a brain that several assistants use all day. Basic Memory stays pinned to **0.23.2** and no dependency changes. See the [v0.2.19 changes](RELEASE-v0.2.19.md).
+
+## A search answers in seconds
+
+On an owner's PC with about 11,700 notes and 201,000 indexed pieces, a search took 45 to 89 seconds. The 6 to 11 seconds in the v0.2.19 notes were measured on a copy that ran at normal priority and had no cancelled searches, so they did not hold for the installed service. Four causes, all removed:
+
+- A search that its client gave up on never ended. Cancelling it inside a database step leaves a session that does not finish closing (SQLAlchemy 2.1.4 with aiosqlite 0.22.1), and the server then kept one CPU core busy until it was restarted. Every later search took about three times as long. `brain_search` now runs to its end when its client gives up.
+- Windows Task Scheduler starts the service at a low priority for CPU, disk and memory. The server now answers at normal priority. The index and maintenance passes stay low.
+- SQLite had no statistics on the table of indexed pieces and chose a slow way through it. The index repair pass now measures that table; it takes under 0.1 seconds.
+- Only the first 256 MB of the index file was mapped into memory, and the 3,000 newest notes were read again for every search. The file is now mapped up to 2 GiB, which the system can take back at any time, and a note is read again only when its file changed. Other calls are answered while the notes are read.
+
+On the same copy at the priority of the service: 5.9 seconds for the first search, then 1.7 seconds, and 3.0 seconds with an `english_query`. After four cancelled searches the server was idle again.
+
+## A kept test for search
+
+`brain_cli.py eval` asks the running service the questions in `state/search-questions.json` and reports how many expected notes came back, how many in the first three, and the median and slowest time. The list stays on the device. Run it before and after a change to search.
+
+## More kinds of credentials are refused
+
+A capture, a derived page and a synchronized file are now also refused for the keys of about twenty more services, signed tokens (JWT), a password inside an address such as `scheme://user:password@host`, and quoted or short passwords after their label. On 11,966 real files the wider filter refused no file that the old one accepted. It is still a pattern filter: it lowers the risk and does not prove that a file has no secret.
+
+## Attachments are synchronized, and a stopped sync is announced
+
+- What Obsidian opens besides notes now synchronizes with them: pictures, PDF, sound and video up to 20 MB a file, and Canvas, Base and SVG files up to 2 MB, which are text and pass the credential filter like a note. One pass takes up to 20 MB of new files and the rest follows. A new file of another kind or size stays on its device and the status names it; it no longer stops the sync of all notes.
+- A pause names the first file it is about.
+- When the last complete sync is more than three hours old, `brain_context` and each capture receipt carry a `sync_notice` with the reason, so that the next assistant tells the owner. `brain_health` shows `synced_at`.
+- The [setup guide](SETUP-GUIDE.md) has the steps to restore the notes from the repository. On Windows a clone needs `core.longpaths=true`, or it can leave an empty folder.
+
+Pictures and PDF files are not read for credentials. Do not put a picture of a password in the notes.
+
+## The wiki compiler takes decisions first
+
+The queue followed the file names, so notes with a decision could wait for weeks. Notes with a decision and notes written by a person now come first, newest first; milestones without a decision come after them and may never be reached when more are saved than compiled. Search finds them without a page.
+
+`brain_cli.py wiki schedule --limit 4` lets the service of the maintainer start one run an hour with that many notes, at most 8, and `--limit 0` ends it. It is off until the owner runs it, and it replaces a timer or an automation in another app. Windows and macOS.
+
+## Titles, project names and links between milestones
+
+- A capture has its title in the front matter, so the index and Obsidian show it in place of a hash.
+- The owner can keep a list of project names in `02-Areas/AI-Memory/Project-Names.md` (see the README). `brain_context` gives the names as `project_names`, and a capture under another spelling is saved under the one name. A name that is not on the list is saved as given, with a `project_notice` in the receipt.
+- `brain_capture` takes `supersedes` and `closes`: paths of earlier notes that this milestone replaces, or whose next steps are now done. `brain_search` then shows `superseded_by` or `closed_by` on the earlier note.
+- Next steps are plain list items. Nothing ever ticked the task boxes, so every task list counted them as open for ever.
+
+Earlier captures are not changed.
+
+## Upgrade
+
+Place the verified, locally tagged checkout at `<runtime>/releases/v0.2.20` and run the same procedure as for v0.2.19. [Setup guide](SETUP-GUIDE.md#5-updating-a-device-that-already-runs-second-brain)
+
+An installed v0.2.16 to v0.2.19 app qualifies through its own retained, verified checkout. The sealed predecessor catalog still lists v0.2.14 and v0.2.15 builds only, so keep that release folder in place until the upgrade has finished. Update every device before you add attachments: an older version pauses at a file it does not know.
+
+## Limits
+
+- The first search after a start, or after a long pause, is slower than the next ones.
+- A search that its client gave up on still uses the server until it ends.
+- A renamed or deleted note still pauses the sync until a person reviews it; it is now named and announced. A maintenance pass that never runs is not announced by `sync_notice`.
+- An earlier note is marked only when a later capture named it, and only after the later one is indexed. A path with `[`, `]`, `#`, `^`, `%` or a backslash is saved as text and marks nothing.
+- The limits of the newest notes in the [v0.2.19 notes](RELEASE-v0.2.19.md#limits) still apply.
+- The Pillow exception still ends on 23 January 2027.
+
+## Not verified
+
+- No hosted lane upgrades a v0.2.16 to v0.2.19 device to this candidate. The hosted upgrade lanes still start from the older predecessors.
+- A full rebuild of the search index from a restored repository. The restore of the notes themselves was checked: all notes came back, the same except for line ends.
