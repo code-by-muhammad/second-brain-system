@@ -254,11 +254,13 @@ def project_names():
     """Every spelling on the owner's list and the one name it stands for; empty without a list."""
     try:text=_plain(_note_bytes(safe_path(PROJECT_NAMES)))
     except (OSError,ValueError,UnicodeError):return {}
+    rows=[(name.strip(),others.split(',')) for name,others in
+          re.findall(r'^- ([^:\[\]\n]{1,180})(?::(.*))?$',('\n'+text).partition('\n## Names\n')[2].partition('\n## ')[0],re.M)]
+    # A project's own name counts before another project's spelling of it.
     names={}
-    for name,others in re.findall(r'^- ([^:\[\]\n]{1,180})(?::(.*))?$',text.partition('\n## Names\n')[2].partition('\n## ')[0],re.M):
-        for spelling in (name,*others.split(',')):
-            if _name_key(spelling):names.setdefault(_name_key(spelling),name.strip())
-    return names
+    for spelling,name in [(name,name) for name,_ in rows]+[(other,name) for name,others in rows for other in others]:
+        names.setdefault(_name_key(spelling),name)
+    return {key:name for key,name in names.items() if key}
 
 
 def replacements(paths):
@@ -272,6 +274,10 @@ def replacements(paths):
                     'SELECT old.file_path,link.relation_type,new.file_path FROM entity old JOIN relation link ON link.to_id=old.id '
                     "JOIN entity new ON new.id=link.from_id WHERE link.relation_type IN ('supersedes','closes') AND old.file_path IN ("
                     +','.join('?'*len(paths))+') ORDER BY new.file_path',paths):
+                # The index can lag behind the files: only a note that is there can replace another.
+                try:
+                    if not safe_path(later).is_file():continue
+                except (OSError,ValueError):continue
                 found.setdefault(path,{}).setdefault('superseded_by' if kind=='supersedes' else 'closed_by',[]).append(later)
     except sqlite3.Error:pass  # The results stay correct without it.
     return found
@@ -282,9 +288,13 @@ def sync_notice():
     try:
         status=bounded_json_file(STATE/'maintenance-status.json',1_000_000)
         git=clean_text(status['git'],2000);since=datetime.fromisoformat(status['synced_at']);now=datetime.now(TZ)
+        last=datetime.fromisoformat(status['at'])
         # A pass that is running now has not failed yet; one that says so for an hour has.
-        if (git.startswith(('synced','off','not requested')) or now-since<timedelta(hours=3)
-                or git=='pending' and now-datetime.fromisoformat(status['at'])<timedelta(hours=1)): return None
+        if git.startswith(('off','not requested')) or now-since<timedelta(hours=3) or git=='pending' and now-last<timedelta(hours=1): return None
+        if git.startswith('synced'):
+            if now-last<timedelta(hours=3): return None
+            git=('no sync has run since then. That is normal for 20 minutes after the computer was off or asleep; '
+                 'after that, check the service with brain_health')
     except (OSError,ValueError,KeyError,TypeError,RecursionError): return None
     return (f'Tell the owner: notes on this device have not been shared with the other devices since {since:%d %B %Y, %H:%M}. '
             f'Saving and searching here still work. Reason: {git[:400]}')

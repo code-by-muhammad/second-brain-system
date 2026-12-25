@@ -781,14 +781,15 @@ def _assert_source_policy(packet,allow_durable=False):
         raise WikiPolicyChanged('A selected source is excluded by the current shared source policy; saved unused work must be superseded.')
     return policy
 
-def _queue_place(rel,text,info):
+def _queue_place(rel,text):
     """Which notes the compiler takes first: 1 for a note with a decision and for every note a person keeps, 0 for the
     other saved milestones; then the newest by the note's own time. A milestone without a decision may wait for ever:
     more are saved each day than are compiled, and search finds it without a page. File times are never used as dates."""
-    written=str(info.get('captured_at') or info.get('date') or '')
-    if not re.match(r'\d{4}-\d\d-\d\d',written): written=''
+    when,_=s._written(rel,text); written=when.timestamp() if when else 0
     if not rel.casefold().startswith('00-inbox/ai-captures/'): return 1,written
-    return int(bool(re.search(r'^## Decisions\n+- (?!None recorded\.?$)',text,re.M))),written
+    # The last such heading is the milestone's own; an earlier one is a quotation in its outcome.
+    decisions=text.rpartition('\n## Decisions\n')[2]
+    return int(bool(re.match(r'\n*- (?!None recorded\.?\s*(?:\n|\Z))',decisions))),written
 
 def inventory(include_excluded=False,policy=None):
     policy=source_policy() if policy is None else policy
@@ -809,7 +810,7 @@ def inventory(include_excluded=False,policy=None):
                 info=meta(text)
                 if 'ai-capture' in _tags(info.get('tags')) and info.get('project')=='Second Brain': continue
                 chunks=[text[i:i+24000] for i in range(0,len(text),23000)] or ['']
-                places[rel]=_queue_place(rel,text,info)
+                places[rel]=_queue_place(rel,text)
                 for part,chunk in enumerate(chunks,1):
                     result.append({'path':rel,'job_key':rel+'::part'+str(part),'part':part,'parts':len(chunks),
                                    'sha256':s.digest(raw),'date':bounded_date_label(info.get('date','unknown')),

@@ -27,7 +27,7 @@ MEDIA_FILES={'.avif','.bmp','.gif','.jpeg','.jpg','.png','.webp','.pdf','.flac',
 # For one file and for the new files of one pass together: a push that is cut off starts again from nothing, and every
 # version of a file stays in the history on every device. GitHub refuses a file over 100 MB.
 ATTACHMENT_BYTES=20_000_000
-NETWORK_SECONDS=600
+NETWORK_SECONDS=240  # Less than the 300 seconds that an update waits for a pass to finish.
 TREE_PATH_BYTES_LIMIT=64*1024*1024
 ARCHIVE_BLOCK=65536
 ARCHIVE_BYTES_LIMIT=64*1024*1024
@@ -179,6 +179,21 @@ def _attachment_refusal(vault,relative):
         if suffix in TEXT_FILES: s.clean_text(target.read_text(encoding='utf-8'),NOTE_CHARACTER_LIMIT)
     except (OSError,UnicodeError): return 'could not be read'
     except ValueError: return 'possible credential or invalid characters'
+
+def _keep_media_bytes(git,vault):
+    """Tell this clone that media files are not text, so that no line ending in them is changed on the way in or out.
+
+    A PDF can look like text to Git, and Git for Windows changes the line ends of text. The clone's own attribute file
+    counts before every .gitattributes and is not shared, so each device writes it."""
+    path=Path(git('rev-parse','--git-path','info/attributes').stdout.strip())
+    if not path.is_absolute():path=Path(vault)/path
+    if any(p.is_symlink() or os.path.isjunction(p) for p in (path,*path.parents)):raise GitSyncError('paused: linked Git attribute file requires review.')
+    old=path.read_bytes() if path.exists() else b''
+    lines=['*.'+''.join(f'[{c}{c.upper()}]' if c.isalpha() else c for c in suffix[1:])+' -text' for suffix in sorted(MEDIA_FILES)]
+    missing=[line for line in lines if line.encode() not in old.splitlines()]
+    if missing:
+        path.parent.mkdir(parents=True,exist_ok=True)
+        with path.open('ab') as stream:stream.write((b'' if not old or old.endswith(b'\n') else b'\n')+'\n'.join(missing).encode()+b'\n')
 
 def _archive_path(relative):
     return bool(isinstance(relative,str) and _ARCHIVE.fullmatch(relative))
@@ -532,11 +547,11 @@ def sync(vault=None):
                 return ('paused: tracked Markdown path casing differs from disk: '+_note_locator(rel)+
                         ' -> '+_note_locator(actual)+'. Reconcile with an explicit Git rename and owner commit before syncing.')
 
-    left={}  # Files that are not notes and stay on this device in this pass, with the reason.
+    left={}  # Files that are not notes and stay as they are on this device in this pass, with the reason.
     def unshared():
-        """Local changes that stop a merge: all of them, except the untracked files in left."""
+        """Local changes that stop a merge: all of them, except new and changed files in left."""
         return [row[3:] for row in git('status','--porcelain','-z','--untracked-files=all').stdout.split('\0')
-                if row and not (row.startswith('?? ') and row[3:] in left)]
+                if row and not (row[:3] in ('?? ',' M ') and row[3:] in left)]
 
     def undo_owned_staging(owned):
         # A hook or external Git client may stage other files (or a new version of
@@ -570,6 +585,7 @@ def sync(vault=None):
             origin=git('config','--get','remote.origin.url',check=False)
             if origin.returncode or not origin.stdout.strip():return local_only
             if staged_paths(): return 'paused: existing staged changes preserved'
+            _keep_media_bytes(git,vault)
             if pause:=casing_pause(check_windows=False): return pause
             candidates=git('ls-files','--modified','--others','--exclude-standard','-z').stdout.split('\0')
             eligible=[]; archives={}; attachments=[]; room=None; known=()
@@ -612,6 +628,11 @@ def sync(vault=None):
                         raise GitSyncError('Note '+_note_locator(rel)+' cannot be read as UTF-8; original preserved.') from None
                     validate_note(rel,text)
                 eligible.append(rel)
+            if media:=[rel for rel in attachments if Path(rel).suffix.lower() in MEDIA_FILES]:
+                # What Git would store against what the file holds: another filter (Git LFS, an encoding) may still change it.
+                stored,held=(git('hash-object',*option,'--stdin-paths',input=''.join(rel+'\n' for rel in media)).stdout.split() for option in ((),('--no-filters',)))
+                left.update((rel,'a Git setting would change its content') for rel,a,b in zip(media,stored,held,strict=True) if a!=b)
+                attachments=[rel for rel in attachments if rel not in left]
             eligible+=attachments
             if eligible:
                 # NUL-delimited stdin avoids Windows' command-line size limit and
@@ -671,6 +692,9 @@ def sync(vault=None):
                 expected_tree=git('rev-parse',upstream+'^{tree}').stdout.strip()
             else:expected_tree=None
             if expected_tree:
+                # A changed file that stays here must not be in the way of the merge.
+                for rel in git('diff','--name-only','--no-renames','-z','HEAD',expected_tree).stdout.split('\0') if left else ():
+                    if rel in left:return 'paused: conflicting device edits; originals preserved for review: '+_note_locator(rel)+' ('+left[rel]+')'
                 pre_head=git('rev-parse','HEAD').stdout.strip()
                 intent={'format':1,'root':str(s.ROOT.resolve()),'vault':str(vault.resolve()),'branch':upstream_ref,
                         'upstream':upstream,'pre_head':pre_head,'expected_head':'' if ahead else upstream,

@@ -31,6 +31,26 @@ def test_decisions_and_kept_notes_come_first_and_the_newest_leads(brain):
     assert order == ['c-new-decision.md', 'Team.md', 'a-old-decision.md', 'Brief.md', 'Undated.md', 'b-new-progress.md', 'd-old-progress.md']
 
 
+def test_the_order_goes_by_moments_and_by_the_milestones_own_decisions(brain):
+    capture('a-earlier', '2026-12-23', '- One.')
+    capture('b-later', '2026-12-23', '- Two.')
+    capture('c-quoted', '2026-12-24')
+    folder = store.VAULT / '00-Inbox/AI-Captures'
+    for name, old, new in (('a-earlier', 'T10:00:00+05:00', 'T21:00:00+05:00'), ('b-later', 'T10:00:00+05:00', 'T17:00:00+00:00'),
+                           ('c-quoted', 'Something happened.', 'The template says:\n\n## Decisions\n- Always decide.')):
+        path = folder / f'{name}.md'
+        path.write_text(path.read_text(encoding='utf-8').replace(old, new), encoding='utf-8')
+    assert [row['path'].rsplit('/', 1)[-1] for row in wiki.inventory() if row['path'].startswith('00-Inbox')] == ['b-later.md', 'a-earlier.md', 'c-quoted.md']
+
+
+def test_a_date_made_of_nested_shared_lists_is_no_date(brain):
+    path = store.VAULT / '01-Projects/Shared.md'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    levels = 'a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n' + ''.join(f'a{n}: &a{n} [{", ".join([f"*a{n - 1}"] * 10)}]\n' for n in range(1, 9))
+    path.write_text(f'---\n{levels}date: *a8\n---\n# Shared\n', encoding='utf-8')
+    assert [row['date'] for row in wiki.inventory() if row['path'].endswith('Shared.md')] == ['unknown']
+
+
 def test_the_parts_of_a_long_note_stay_in_order(brain):
     path = store.VAULT / '01-Projects/Long.md'
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -85,7 +105,8 @@ def test_the_first_run_waits_until_the_service_has_settled(hourly):
         assert len(started) == count
 
 
-@pytest.mark.parametrize('content', ['', '[]', '{"format": 2, "limit": 3}', '{"format": 1, "limit": true}', '{"format": 1, "limit": 99}', '{"format": 1}'])
+@pytest.mark.parametrize('content', ['', '[]', '{"format": 2, "limit": 3}', '{"format": 1, "limit": true}', '{"format": 1, "limit": 99}', '{"format": 1}',
+                                     '{"format": true, "limit": 3}', '{"format": 1, "limit": 3}' + ' ' * 1000 + 'rest', '{"format": 1, "limit": 3, "more": 1}', '[' * 900])
 def test_a_strange_schedule_file_is_no_schedule(hourly, content):
     (cfg.STATE / 'wiki-schedule.json').write_text(content)
     assert cfg.wiki_schedule() == 0

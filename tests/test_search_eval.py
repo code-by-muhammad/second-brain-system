@@ -1,6 +1,7 @@
 """The kept search test: what it counts, and that a question without an expected note is refused."""
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,7 +27,17 @@ def test_it_reports_the_place_of_the_expected_note_and_the_time(tmp_path):
     assert set(report['seconds']) == {'median', 'p95', 'slowest'} and asked[0] == ('brain_search', 'uno')
 
 
-@pytest.mark.parametrize('rows', [[], [{'query': 'one', 'expect': []}], [{'query': ' ', 'expect': ['a']}], [{'query': 'one', 'expect': ['']}]])
+def test_the_median_of_an_even_number_lies_between_the_two_in_the_middle(monkeypatch):
+    async def ask(tool, arguments):
+        return {'results': []}
+
+    monkeypatch.setattr(brain_eval, 'time', SimpleNamespace(monotonic=iter([0, 1, 2, 11]).__next__))
+    report = asyncio.run(brain_eval.measure(ask, [{'query': 'one', 'expect': ['a']}, {'query': 'two', 'expect': ['b']}]))
+    assert report['seconds'] == {'median': 5, 'p95': 9, 'slowest': 9}
+
+
+@pytest.mark.parametrize('rows', [[], [{'query': 'one', 'expect': []}], [{'query': ' ', 'expect': ['a']}], [{'query': 'one', 'expect': ['']}],
+                                  [{'query': 'one', 'expect': ['a'], 'group': ['new']}], [{'query': 'one', 'expect': ['a'], 'english_query': None}]])
 def test_a_list_that_can_not_fail_is_refused(tmp_path, rows):
     questions = tmp_path / 'questions.json'
     questions.write_text(json.dumps(rows), encoding='utf-8')

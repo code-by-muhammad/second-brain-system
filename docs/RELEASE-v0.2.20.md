@@ -23,7 +23,9 @@ A capture, a derived page and a synchronized file are now also refused for the k
 
 ## Attachments are synchronized, and a stopped sync is announced
 
-- What Obsidian opens besides notes now synchronizes with them: pictures, PDF, sound and video up to 20 MB a file, and Canvas, Base and SVG files up to 2 MB, which are text and pass the credential filter like a note. One pass takes up to 20 MB of new files and the rest follows. A new file of another kind or size stays on its device and the status names it; it no longer stops the sync of all notes.
+- What Obsidian opens besides notes now synchronizes with them: pictures, PDF, sound and video up to 20 MB a file, and Canvas, Base and SVG files up to 2 MB, which are text and pass the credential filter like a note. One pass takes up to 20 MB of new files and the rest follows. A new file of another kind or size stays on its device and the status names it; it no longer stops the sync of all notes. The same holds for a known file that has grown too large.
+- Each device tells its own clone, in `.git/info/attributes`, that media files are not text, so that Git for Windows changes no line end in them.
+- A new brain no longer ignores its `Attachments` folder. An older brain keeps the line `Attachments/**` in its `.gitignore` until the owner removes it.
 - A pause names the first file it is about.
 - When the last complete sync is more than three hours old, `brain_context` and each capture receipt carry a `sync_notice` with the reason, so that the next assistant tells the owner. `brain_health` shows `synced_at`.
 - The [setup guide](SETUP-GUIDE.md) has the steps to restore the notes from the repository. On Windows a clone needs `core.longpaths=true`, or it can leave an empty folder.
@@ -49,13 +51,15 @@ Earlier captures are not changed.
 
 Place the verified, locally tagged checkout at `<runtime>/releases/v0.2.20` and run the same procedure as for v0.2.19. [Setup guide](SETUP-GUIDE.md#5-updating-a-device-that-already-runs-second-brain)
 
-An installed v0.2.16 to v0.2.19 app qualifies through its own retained, verified checkout. The sealed predecessor catalog still lists v0.2.14 and v0.2.15 builds only, so keep that release folder in place until the upgrade has finished. Update every device before you add attachments: an older version pauses at a file it does not know.
+An installed v0.2.16 to v0.2.19 app qualifies through its own retained, verified checkout. The sealed predecessor catalog still lists v0.2.14 and v0.2.15 builds only, so keep that release folder in place until the upgrade has finished. Update every device soon after the first. An older version receives attachments, but it pauses, as before, when one is added or changed on that device; its notes follow after its update.
 
 ## Limits
 
 - The first search after a start, or after a long pause, is slower than the next ones.
 - A search that its client gave up on still uses the server until it ends.
-- A renamed or deleted note still pauses the sync until a person reviews it; it is now named and announced. A maintenance pass that never runs is not announced by `sync_notice`.
+- A renamed or deleted note still pauses the sync until a person reviews it; it is now named and announced. After the computer was off or asleep for hours, `sync_notice` can appear until the first pass, about 20 minutes.
+- A stop or an update waits up to 300 seconds for a wiki run or a sync that is under way, and one call of the wiki assistant may take 480. It then ends without a change; run it again some minutes later.
+- The scan for the newest notes takes a file as unchanged when its size and times are. A tool that changes a note at equal length and puts its old time back is seen by it only after the next start; the index is not affected.
 - An earlier note is marked only when a later capture named it, and only after the later one is indexed. A path with `[`, `]`, `#`, `^`, `%` or a backslash is saved as text and marks nothing.
 - The limits of the newest notes in the [v0.2.19 notes](RELEASE-v0.2.19.md#limits) still apply.
 - The Pillow exception still ends on 23 January 2027.

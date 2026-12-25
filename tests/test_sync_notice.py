@@ -20,11 +20,12 @@ def record(git, hours, at_hours=0):
     ('paused: other local changes or source deletions require review: "a.md"', 4, 0, True),
     ('needs attention: Git fetch failed (exit 128)', 72, 0, True), ('pending', 5, 2, True), ('pending', 5, 0, False),
     ('paused: other local changes or source deletions require review: "a.md"', 1, 0, False),
-    ('synced; 1 file stays on this device only: "a.exe" (file type)', 30, 0, False), ('off: notes stay on this device', 900, 0, False)])
+    ('synced; 1 file stays on this device only: "a.exe" (file type)', 30, 0, False), ('synced', 5, 2, False), ('synced', 30, 30, True), ('off: notes stay on this device', 900, 0, False)])
 def test_the_notice_waits_three_hours_and_gives_the_reason(brain, git, hours, at_hours, told):
     record(git, hours, at_hours)
     notice = store.sync_notice()
-    assert (notice is not None) == told and (not told or git in notice and notice.startswith('Tell the owner: '))
+    reason = 'no sync has run since then' if git == 'synced' else git
+    assert (notice is not None) == told and (not told or reason in notice and notice.startswith('Tell the owner: '))
 
 
 @pytest.mark.parametrize('content', [None, '[]', '{}', 'no json', '{"git": "paused", "synced_at": 5}', '{"git": "paused", "synced_at": "2026-01-01T00:00:00"}'])

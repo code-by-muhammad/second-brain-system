@@ -157,7 +157,7 @@ During:
 - [ ] Wait for the result. Do not interrupt it. The service stops only after every check has passed.
 
 If a v0.2.15 or older index worker is still live, setup defers before ending the old service. Wait for that pass to finish and rerun the same command. Check the private upgrade receipt if setup reports a recovery hold. Use its exact UUID and recorded controller Python with the verified v0.2.20 `update.py --recover --hold-id` procedure in [Device setup](DEVICE-SETUP.md#recovery).
-- [ ] "Update deferred before a hold was created": nothing changed and the old version is still running. The reason is printed with it. Fix that cause and run the command again.
+- [ ] "Update deferred before a hold was created": nothing changed and the old version is still running. The reason is printed with it. Fix that cause and run the command again. A wiki run or a sync that is under way is such a cause too: run the command again ten minutes later.
 - [ ] "Upgrade failed; previous runtime health verified": it rolled back and the old version is running. Keep the files under the runtime's `state` folder and get the reason before a second attempt.
 - [ ] "Transaction outcome is uncertain": stop. Do not start, stop or delete anything. Ask the maintainer of this software.
 
@@ -185,9 +185,10 @@ An additional device for the same notes:
 
 What is synchronized:
 
-- [ ] Notes in the shared folders, and the other files Obsidian opens: bases, canvases, pictures, PDF, sound and video, in the shared folders or in `Attachments`. One file may be 20 MB (a base, canvas or SVG 2 MB), and one pass takes 20 MB of new files, so many pictures follow over several passes.
+- [ ] Notes in the shared folders, and the other files Obsidian opens: bases, canvases, pictures, PDF, sound and video, in the shared folders or in `Attachments`. One file may be 20 MB (a base, canvas or SVG 2 MB), and one pass takes 20 MB of new files, so many pictures follow over several passes. Files that the `.gitignore` of the notes names are never synchronized: a brain that was started before v0.2.20 has a line `Attachments/**` there; remove it on one device when you want its pictures on all of them.
 - [ ] Any other new file stays on the device where it is, and the notes go on. The "notes sync" line then says "synced; 1 file stays on this device only" with its name and the reason.
-- [ ] A deleted or renamed note or file stops the sync until you commit it yourself, so that a mistake does not reach the other devices. After three hours without a sync every assistant on that device tells you so and gives the reason.
+- [ ] A deleted or renamed note or file stops the sync until you commit it yourself, so that a mistake does not reach the other devices. So do two different versions of one file. After three hours without a sync every assistant on that device tells you so and gives the reason.
+- [ ] Pictures, PDF, sound and video are not read for passwords or keys. Do not keep a picture of one in the notes.
 
 Restore the notes on a new computer, or check that you could:
 

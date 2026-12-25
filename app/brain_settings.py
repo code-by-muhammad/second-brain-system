@@ -122,10 +122,13 @@ def wiki_schedule():
     try:
         if ROLE != 'maintainer' or sys.platform == 'linux':
             return 0
-        value = json.loads((STATE / 'wiki-schedule.json').read_bytes()[:1000])
-        limit = value['limit'] if value['format'] == 1 else 0
-        return limit if type(limit) is int and 0 <= limit <= 8 else 0
-    except (OSError, ValueError, KeyError, TypeError):
+        with (STATE / 'wiki-schedule.json').open('rb') as stream:
+            raw = stream.read(1001)
+        value = json.loads(raw) if len(raw) <= 1000 else None
+        if type(value) is not dict or set(value) != {'format', 'limit'} or any(type(n) is not int for n in value.values()):
+            return 0
+        return value['limit'] if value['format'] == 1 and 0 <= value['limit'] <= 8 else 0
+    except (OSError, ValueError, RecursionError):
         return 0
 
 def require_maintainer():

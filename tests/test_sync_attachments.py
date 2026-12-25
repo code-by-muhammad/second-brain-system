@@ -1,5 +1,6 @@
 """Pictures, canvases and bases travel with the notes; a file that cannot travel no longer stops them."""
 import os
+from pathlib import Path
 
 import pytest
 
@@ -44,6 +45,69 @@ def test_a_file_that_cannot_travel_stays_and_the_notes_go_on(brain, tmp_path, mo
     # A merge with the file still lying there.
     assert brain_git.sync(a).startswith('synced; 1 file') and (a / '00-Inbox/Other.md').is_file()
     assert kept.read_bytes() == content
+
+
+def test_a_known_file_that_grew_too_large_stays_as_it_is_and_the_notes_go_on(brain, tmp_path, monkeypatch):
+    monkeypatch.setattr(brain_git, 'ATTACHMENT_BYTES', 3000)
+    a, b = pair(tmp_path)
+    put(a, 'Attachments/Clip.mp4')
+    assert brain_git.sync(a) == 'synced' == brain_git.sync(b)
+    grown = put(a, 'Attachments/Clip.mp4', b'x' * 3001)
+    put(a, '00-Inbox/Note.md', b'A new note.\n')
+    put(b, '00-Inbox/Other.md', b'A note from the other device.\n')
+    assert brain_git.sync(b) == 'synced'
+    for _ in '12':
+        assert brain_git.sync(a) == 'synced; 1 file stays on this device only: "Attachments/Clip.mp4" (too large)'
+    assert grown.read_bytes() == b'x' * 3001 and (a / '00-Inbox/Other.md').is_file()
+    assert brain_git.sync(b) == 'synced' and (b / '00-Inbox/Note.md').is_file() and (b / 'Attachments/Clip.mp4').read_bytes() == PICTURE
+    # The other device changes the same file: nothing is merged over the large one, and no review hold is left behind.
+    put(b, 'Attachments/Clip.mp4', PICTURE[::-1])
+    assert brain_git.sync(b) == 'synced'
+    for _ in '12':
+        assert brain_git.sync(a) == 'paused: conflicting device edits; originals preserved for review: "Attachments/Clip.mp4" (too large)'
+    assert grown.read_bytes() == b'x' * 3001 and not brain_git._hold_path().exists()
+
+
+@pytest.mark.parametrize('rule, own', [(b'*.pdf text eol=lf\n', False), (b'* text=auto eol=crlf\n', True)])
+def test_no_line_ending_in_a_media_file_is_changed_on_the_way(brain, tmp_path, rule, own):
+    a, b = pair(tmp_path)
+    put(a, '.gitattributes', rule)
+    git(a, 'add', '.gitattributes')
+    git(a, 'commit', '-m', 'text rules')
+    assert brain_git.sync(a) == 'synced' == brain_git.sync(b)
+    if own:
+        put(a, '.git/info/attributes', b'*.md diff')
+    files = {'Attachments/Receipt.PDF': b'%PDF-1.4\r\n% text only\r\n%%EOF\r\n', 'Attachments/Other.pdf': b'%PDF-1.4\n% text only\n%%EOF\n'}
+    for relative, content in files.items():
+        put(a, relative, content)
+    assert brain_git.sync(a) == 'synced' == brain_git.sync(b)
+    assert {relative: (b / relative).read_bytes() for relative in files} == files
+    written = (a / '.git/info/attributes').read_bytes()
+    assert brain_git.sync(a) == 'synced' and (a / '.git/info/attributes').read_bytes() == written and written.startswith(b'*.md diff\n*.' if own else b'*.')
+
+
+def test_a_media_file_that_a_git_filter_would_change_stays(brain, tmp_path):
+    a, b = pair(tmp_path)
+    git(a, 'config', 'filter.short.clean', 'head -c 5')
+    put(a, '.gitattributes', b'*.png filter=short\n')
+    git(a, 'add', '.gitattributes')
+    git(a, 'commit', '-m', 'filter')
+    assert brain_git.sync(a) == 'synced'
+    kept = put(a, 'Attachments/Picture.png')
+    put(a, '00-Inbox/Note.md', b'A new note.\n')
+    assert brain_git.sync(a) == 'synced; 1 file stays on this device only: "Attachments/Picture.png" (a Git setting would change its content)'
+    assert brain_git.sync(b) == 'synced' and (b / '00-Inbox/Note.md').is_file() and kept.read_bytes() == PICTURE
+
+
+def test_a_new_brain_shares_its_attachments(brain, tmp_path):
+    a, b = pair(tmp_path)
+    put(a, '.gitignore', (Path(__file__).resolve().parents[1] / 'starter/.gitignore').read_bytes())
+    git(a, 'add', '.gitignore')
+    git(a, 'commit', '-m', 'starter rules')
+    assert brain_git.sync(a) == 'synced'
+    put(a, 'Attachments/Pasted image.png')
+    assert brain_git.sync(a) == 'synced' == brain_git.sync(b)
+    assert (b / 'Attachments/Pasted image.png').read_bytes() == PICTURE
 
 
 def test_new_attachments_go_in_portions_and_wait_for_an_unfinished_push(brain, tmp_path, monkeypatch):
