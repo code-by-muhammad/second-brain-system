@@ -135,8 +135,8 @@ def fake_sync_git(monkeypatch, expected_text):
             kwargs['stdout'].write(encoded)
             kwargs['stdout'].flush()
             return subprocess.CompletedProcess(command, 0, None, None)
-        elif args == ['status', '--porcelain', '--untracked-files=all']:
-            output = '?? synthetic-unrelated.txt\n'
+        elif args == ['status', '--porcelain', '-z', '--untracked-files=all']:
+            output = '?? synthetic-unrelated.txt\0'
         else:
             raise AssertionError('Unapproved synthetic Git operation: ' + repr(args))
         return subprocess.CompletedProcess(command, 0, output, '')
