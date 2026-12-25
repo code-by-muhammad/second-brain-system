@@ -39,6 +39,11 @@ def test_a_projects_own_name_counts_before_another_projects_spelling_of_it(brain
     assert list(store.project_names().values()) == ['Harbor', 'Reports', 'Harbor']
 
 
+def test_a_credential_in_the_list_reaches_no_context_and_no_capture(brain):
+    names('## Names\n- ghp_' + 'a' * 24 + ': Harbor\n')
+    assert store.project_names() == {} and save(project='Harbor')[1]['project'] == 'Harbor'
+
+
 def test_a_list_of_any_length_stays_small_in_the_context(brain):
     names('## Names\n' + ''.join(f'- Project {n}: p{n}\n' for n in range(5000)))
     assert len(set(store.project_names().values())) == 100

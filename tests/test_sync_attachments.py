@@ -68,6 +68,60 @@ def test_a_known_file_that_grew_too_large_stays_as_it_is_and_the_notes_go_on(bra
     assert grown.read_bytes() == b'x' * 3001 and not brain_git._hold_path().exists()
 
 
+TEXT_PDF = b'%PDF-1.4\n' + b''.join(b'%d 0 obj\n' % n for n in range(30)) + b'%%EOF\n'
+
+
+def test_two_versions_of_a_media_file_are_never_merged_into_a_third(brain, tmp_path):
+    a, b = pair(tmp_path)
+    put(a, 'Attachments/Form.pdf', TEXT_PDF)
+    assert brain_git.sync(a) == 'synced' == brain_git.sync(b)
+    ours = put(a, 'Attachments/Form.pdf', TEXT_PDF.replace(b'2 0 obj', b'2 0 OBJ', 1))
+    theirs = put(b, 'Attachments/Form.pdf', TEXT_PDF.replace(b'27 0 obj', b'27 0 OBJ', 1))
+    kept = ours.read_bytes(), theirs.read_bytes()
+    assert brain_git.sync(b) == 'synced'
+    for _ in '12':
+        assert brain_git.sync(a).startswith('paused: conflicting device edits')
+    assert (ours.read_bytes(), theirs.read_bytes()) == kept and not brain_git._hold_path().exists()
+
+
+def test_a_clone_that_changed_line_ends_never_sends_them_back(brain, tmp_path):
+    a, b = pair(tmp_path)
+    put(a, 'Attachments/Form.pdf', TEXT_PDF)
+    assert brain_git.sync(a) == 'synced'
+    new = tmp_path / 'new device'
+    git(tmp_path, 'clone', '--no-checkout', str(tmp_path / 'remote.git'), str(new))
+    git(new, 'config', 'core.autocrlf', 'true')
+    git(new, 'checkout')
+    git(new, 'config', 'user.name', 'Test')
+    git(new, 'config', 'user.email', 'test@example.invalid')
+    changed = new / 'Attachments/Form.pdf'
+    os.utime(changed)
+    assert changed.read_bytes() == TEXT_PDF.replace(b'\n', b'\r\n')
+    assert brain_git.sync(new) == 'synced' == brain_git.sync(b)
+    assert changed.read_bytes() == TEXT_PDF == (b / 'Attachments/Form.pdf').read_bytes()
+    # From then on such a change is the owner's own.
+    changed.write_bytes(TEXT_PDF.replace(b'\n', b'\r\n'))
+    assert brain_git.sync(new) == 'synced' == brain_git.sync(b) and (b / 'Attachments/Form.pdf').read_bytes() == changed.read_bytes()
+
+
+def test_a_file_replaced_by_a_link_after_its_check_is_not_committed(brain, tmp_path, monkeypatch):
+    a, _ = pair(tmp_path)
+    put(a, 'Attachments/Form.pdf', TEXT_PDF)
+    run = brain_git._run_git
+
+    def replaced(command, **options):
+        result = run(command, **options)
+        if 'add' in command:
+            # The same entry in the index as a link in the folder would make; creating one needs a right on Windows.
+            oid = git(a, 'ls-files', '--stage', 'Attachments/Form.pdf').split()[1]
+            git(a, 'update-index', '--cacheinfo', '120000,' + oid + ',Attachments/Form.pdf')
+        return result
+    monkeypatch.setattr(brain_git, '_run_git', replaced)
+    with pytest.raises(brain_git.GitSyncError, match='Attachments/Form.pdf'):
+        brain_git.sync(a)
+    assert '120000' not in git(a, 'ls-files', '--stage') and 'Form.pdf' not in git(a, 'ls-tree', '-r', '--name-only', 'HEAD')
+
+
 @pytest.mark.parametrize('rule, own', [(b'*.pdf text eol=lf\n', False), (b'* text=auto eol=crlf\n', True)])
 def test_no_line_ending_in_a_media_file_is_changed_on_the_way(brain, tmp_path, rule, own):
     a, b = pair(tmp_path)

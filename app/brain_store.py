@@ -252,7 +252,7 @@ def _name_key(value):return ''.join(c for c in value.casefold() if c.isalnum())
 
 def project_names():
     """Every spelling on the owner's list and the one name it stands for; empty without a list."""
-    try:text=_plain(_note_bytes(safe_path(PROJECT_NAMES)))
+    try:text=clean_text(_plain(_note_bytes(safe_path(PROJECT_NAMES))),NOTE_LIMIT)
     except (OSError,ValueError,UnicodeError):return {}
     rows=[(name.strip(),others.split(',')) for name,others in
           re.findall(r'^- ([^:\[\]\n]{1,180})(?::(.*))?$',('\n'+text).partition('\n## Names\n')[2].partition('\n## ')[0],re.M)]
@@ -288,7 +288,7 @@ def sync_notice():
     """What to tell the owner when the notes of this device have not reached the other devices for hours; else None."""
     try:
         status=bounded_json_file(STATE/'maintenance-status.json',1_000_000)
-        git=clean_text(status['git'],2000);since=datetime.fromisoformat(status['synced_at']);now=datetime.now(TZ)
+        git=clean_text(status['git'],2000).encode('utf-8','replace').decode();since=datetime.fromisoformat(status['synced_at']);now=datetime.now(TZ)
         last=datetime.fromisoformat(status['at'])
         # A pass that is running now has not failed yet; one that says so for an hour has.
         if git.startswith(('off','not requested')) or now-since<timedelta(hours=3) or git=='pending' and now-last<timedelta(hours=1): return None

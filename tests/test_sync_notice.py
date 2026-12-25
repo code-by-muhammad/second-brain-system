@@ -35,6 +35,12 @@ def test_a_missing_or_strange_record_is_no_notice(brain, content):
     assert store.sync_notice() is None
 
 
+def test_a_reason_with_broken_characters_is_still_told(brain):
+    record('paused: ' + chr(0xd800) + ' needs review', 6)
+    notice = store.sync_notice()
+    assert 'needs review' in notice and notice.encode('utf-8')
+
+
 def test_context_and_a_saved_milestone_carry_the_notice(brain):
     tree = ast.parse((Path(store.__file__).parent / 'brain_server.py').read_text(encoding='utf-8'))
     nodes = [node for node in tree.body if getattr(node, 'name', None) in ('brain_context', 'brain_capture')]

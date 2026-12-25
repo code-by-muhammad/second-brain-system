@@ -181,19 +181,27 @@ def _attachment_refusal(vault,relative):
     except ValueError: return 'possible credential or invalid characters'
 
 def _keep_media_bytes(git,vault):
-    """Tell this clone that media files are not text, so that no line ending in them is changed on the way in or out.
+    """Tell this clone that media files are binary: no line ending in them is changed, and two versions are never merged.
 
-    A PDF can look like text to Git, and Git for Windows changes the line ends of text. The clone's own attribute file
-    counts before every .gitattributes and is not shared, so each device writes it."""
+    A PDF can look like text to Git. Git for Windows changes the line ends of text, and Git merges two texts line by line.
+    The clone's own attribute file counts before every .gitattributes and is not shared, so each device writes it."""
     path=Path(git('rev-parse','--git-path','info/attributes').stdout.strip())
     if not path.is_absolute():path=Path(vault)/path
     if any(p.is_symlink() or os.path.isjunction(p) for p in (path,*path.parents)):raise GitSyncError('paused: linked Git attribute file requires review.')
     old=path.read_bytes() if path.exists() else b''
-    lines=['*.'+''.join(f'[{c}{c.upper()}]' if c.isalpha() else c for c in suffix[1:])+' -text' for suffix in sorted(MEDIA_FILES)]
+    lines=['*.'+''.join(f'[{c}{c.upper()}]' if c.isalpha() else c for c in suffix[1:])+' binary' for suffix in sorted(MEDIA_FILES)]
     missing=[line for line in lines if line.encode() not in old.splitlines()]
     if missing:
         path.parent.mkdir(parents=True,exist_ok=True)
         with path.open('ab') as stream:stream.write((b'' if not old or old.endswith(b'\n') else b'\n')+'\n'.join(missing).encode()+b'\n')
+        # A file that was checked out before this can hold other line ends than Git stored. Sent back, it would replace
+        # the good one on every device, so the stored one is put back; any other difference is the owner's own change.
+        for row in git('ls-files','--stage','-z').stdout.split('\0'):
+            entry,_,rel=row.partition('\t')
+            if not entry.startswith('100') or Path(rel).suffix.lower() not in MEDIA_FILES or not (Path(vault)/rel).is_file():continue
+            raw=(Path(vault)/rel).read_bytes().replace(b'\r\n',b'\n');oid=entry.split()[1]
+            if len(raw)<(Path(vault)/rel).stat().st_size and hashlib.new('sha1' if len(oid)==40 else 'sha256',b'blob %d\0'%len(raw)+raw).hexdigest()==oid:
+                git('checkout-index','--force','--index','--',rel)
 
 def _archive_path(relative):
     return bool(isinstance(relative,str) and _ARCHIVE.fullmatch(relative))
@@ -648,6 +656,7 @@ def sync(vault=None):
                         else:
                             if rel not in owned: raise GitSyncError('Note '+_note_locator(rel)+' blocks sync: staged note could not be verified locally. Original preserved.')
                             if Path(rel).suffix.lower() not in MEDIA_FILES: validate_note(rel,_ordinary_blob(vault,rel,owned[rel]))
+                            elif not owned[rel].startswith('100'): raise GitSyncError('File '+_note_locator(rel)+' became a link during sync; original preserved.')
                     changed=staged_paths()
                     if changed-set(owned):
                         raise GitSyncError('Other staged changes arrived during sync; user staging preserved for review.')
