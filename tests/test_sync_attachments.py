@@ -1,6 +1,7 @@
 """Pictures, canvases and bases travel with the notes; a file that cannot travel no longer stops them."""
 import json
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -81,6 +82,14 @@ def test_a_credential_is_found_behind_the_escapes_of_a_canvas_and_a_drawing(brai
     assert brain_git.sync(b) == 'synced' and not (b / relative).exists()
 
 
+@pytest.mark.parametrize('start, piece, end', [('', '"', ''), ('"', '\\"', ''), ('{"t":"x', '\\"', '\\'), ('', 'x"', ''), ('', '&', ''), ('', '"a\\', '')])
+def test_a_long_hostile_canvas_is_screened_in_linear_time(start, piece, end):
+    import time
+    started = time.monotonic()
+    brain_git._screen_text_file(start + piece * (1_000_000 // len(piece)) + end)
+    assert time.monotonic() - started < 10
+
+
 def test_a_changed_file_outside_the_note_folders_still_waits_for_the_owner(brain, tmp_path):
     a, b = pair(tmp_path)
     put(a, '.gitignore', b'Attachments/**\n')
@@ -105,11 +114,11 @@ def test_two_versions_of_a_media_file_are_never_merged_into_a_third(brain, tmp_p
     kept = ours.read_bytes(), theirs.read_bytes()
     assert brain_git.sync(b) == 'synced'
     for _ in '12':
-        assert brain_git.sync(a).startswith('paused: conflicting device edits')
+        assert brain_git.sync(a) == 'paused: conflicting device edits; originals preserved for review: "Attachments/Form.pdf"'
     assert (ours.read_bytes(), theirs.read_bytes()) == kept and not brain_git._hold_path().exists()
 
 
-def test_a_clone_that_changed_line_ends_never_sends_them_back(brain, tmp_path):
+def test_a_clone_that_changed_line_ends_never_sends_them_back(brain, tmp_path, monkeypatch):
     a, b = pair(tmp_path)
     put(a, 'Attachments/Form.pdf', TEXT_PDF)
     assert brain_git.sync(a) == 'synced'
@@ -122,11 +131,45 @@ def test_a_clone_that_changed_line_ends_never_sends_them_back(brain, tmp_path):
     changed = new / 'Attachments/Form.pdf'
     os.utime(changed)
     assert changed.read_bytes() == TEXT_PDF.replace(b'\n', b'\r\n')
+    # A repair that fails is made in the next pass; nothing is sent in between.
+    with monkeypatch.context() as patch:
+        run = brain_git._run_git
+        patch.setattr(brain_git, '_run_git', lambda command, **options: subprocess.CompletedProcess(command, 1, '', 'busy') if 'checkout-index' in command else run(command, **options))
+        with pytest.raises(brain_git.GitSyncError):
+            brain_git.sync(new)
     assert brain_git.sync(new) == 'synced' == brain_git.sync(b)
     assert changed.read_bytes() == TEXT_PDF == (b / 'Attachments/Form.pdf').read_bytes()
     # From then on such a change is the owner's own.
     changed.write_bytes(TEXT_PDF.replace(b'\n', b'\r\n'))
     assert brain_git.sync(new) == 'synced' == brain_git.sync(b) and (b / 'Attachments/Form.pdf').read_bytes() == changed.read_bytes()
+
+
+def test_the_owners_own_change_of_line_ends_is_kept(brain, tmp_path):
+    a, b = pair(tmp_path)
+    put(a, 'Attachments/Form.pdf', TEXT_PDF)
+    git(a, 'add', '.')
+    git(a, 'commit', '-m', 'before this version')
+    changed = put(a, 'Attachments/Form.pdf', TEXT_PDF.replace(b'\n', b'\r\n'))
+    git(a, 'config', 'core.autocrlf', 'false')
+    assert brain_git.sync(a) == 'synced' == brain_git.sync(b)
+    assert changed.read_bytes() == TEXT_PDF.replace(b'\n', b'\r\n') == (b / 'Attachments/Form.pdf').read_bytes()
+
+
+def test_a_file_that_grows_after_its_check_waits_for_the_next_pass(brain, tmp_path, monkeypatch):
+    monkeypatch.setattr(brain_git, 'ATTACHMENT_BYTES', 3000)
+    a, b = pair(tmp_path)
+    growing = put(a, 'Attachments/Voice.m4a')
+    run = brain_git._run_git
+
+    def grown(command, **options):
+        if 'add' in command:
+            growing.write_bytes(b'x' * 5000)
+        return run(command, **options)
+    with monkeypatch.context() as patch:
+        patch.setattr(brain_git, '_run_git', grown)
+        with pytest.raises(brain_git.GitSyncError, match='changed during sync'):
+            brain_git.sync(a)
+    assert 'too large' in brain_git.sync(a) and brain_git.sync(b) == 'synced' and not (b / 'Attachments/Voice.m4a').exists()
 
 
 def test_a_file_replaced_by_a_link_after_its_check_is_not_committed(brain, tmp_path, monkeypatch):
@@ -234,7 +277,7 @@ def test_two_different_pictures_of_one_name_wait_for_a_person_and_both_stay(brai
         with pytest.raises(brain_git.GitSyncError, match='Untracked local path "Attachments/Picture.png"'):
             brain_git.sync(b)
     for _ in '12':
-        assert brain_git.sync(b) == 'paused: conflicting device edits; originals preserved for review'
+        assert brain_git.sync(b).startswith('paused: conflicting device edits; originals preserved for review: "')
     assert local.read_bytes() == PICTURE[::-1] and (a / 'Attachments/Picture.png').read_bytes() == PICTURE
     assert brain_git.sync(a) == 'synced'
 

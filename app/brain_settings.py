@@ -122,7 +122,10 @@ def wiki_schedule():
     try:
         if ROLE != 'maintainer' or sys.platform == 'linux':
             return 0
-        with (STATE / 'wiki-schedule.json').open('rb') as stream:
+        path = STATE / 'wiki-schedule.json'
+        if not path.is_file():  # Opening a pipe would wait for ever.
+            return 0
+        with path.open('rb') as stream:
             raw = stream.read(1001)
         value = json.loads(raw) if len(raw) <= 1000 else None
         if type(value) is not dict or set(value) != {'format', 'limit'} or any(type(n) is not int for n in value.values()):

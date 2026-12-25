@@ -96,6 +96,10 @@ def index(*links):
     for name in notes[:4]:
         (store.VAULT / name).parent.mkdir(parents=True, exist_ok=True)
         (store.VAULT / name).write_text('# Note\n', encoding='utf-8')
+    for later, earlier, kind in links:
+        if notes[later] and earlier < 4 and later < 4:
+            with (store.VAULT / notes[later]).open('a', encoding='utf-8') as note:
+                note.write(f'- {kind} [[{notes[earlier][:-3]}]]\n')
     with sqlite3.connect(store.STATE / 'memory.db') as db:
         db.execute('CREATE TABLE entity(id INTEGER, file_path TEXT)')
         db.execute('CREATE TABLE relation(from_id INTEGER, to_id INTEGER, relation_type TEXT)')
@@ -112,6 +116,12 @@ def test_a_result_names_the_later_captures_that_replace_or_close_it(brain):
     assert store.replacements([]) == {}
 
 
+def test_the_index_alone_does_not_mark_a_note(brain):
+    index((1, 0, 'supersedes'))
+    (store.VAULT / CAPTURE / 'new.md').write_text('# Says nothing about the old one\n', encoding='utf-8')
+    assert store.replacements(['old.md']) == {}
+
+
 def test_a_missing_or_strange_index_leaves_the_results_as_they_are(brain):
     assert store.replacements(['old.md']) == {} and not (store.STATE / 'memory.db').exists()
     (store.STATE / 'memory.db').write_bytes(b'not a database' * 100)
@@ -123,7 +133,7 @@ def test_the_search_shows_the_later_note(brain):
     old = note('old', '# Harbor kiosk opens at eight', '2026-11-01T09:00:00+05:00', 1_000_000)
     later = store.VAULT / CAPTURE / 'later.md'
     later.parent.mkdir(parents=True, exist_ok=True)
-    later.write_text('# Later\n', encoding='utf-8')
+    later.write_text(f"# Later\n- supersedes [[{old.removesuffix('.md')}]]\n", encoding='utf-8')
     with sqlite3.connect(store.STATE / 'memory.db') as db:
         db.executescript(f"""CREATE TABLE entity(id INTEGER, file_path TEXT); CREATE TABLE relation(from_id INTEGER, to_id INTEGER, relation_type TEXT);
             INSERT INTO entity VALUES(1,'{old}'),(2,'{CAPTURE}later.md'); INSERT INTO relation VALUES(2,1,'supersedes')""")

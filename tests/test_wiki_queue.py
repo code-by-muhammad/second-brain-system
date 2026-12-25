@@ -122,6 +122,12 @@ def test_a_strange_schedule_file_is_no_schedule(hourly, content):
     assert cfg.wiki_schedule() == 0
 
 
+@pytest.mark.skipif(not hasattr(cfg.os, 'mkfifo'), reason='No named pipes on Windows')
+def test_a_pipe_in_place_of_the_schedule_file_is_not_opened(hourly):
+    cfg.os.mkfifo(cfg.STATE / 'wiki-schedule.json')
+    assert cfg.wiki_schedule() == 0
+
+
 def test_only_the_maintainer_has_a_schedule_and_it_can_be_switched_off(hourly, monkeypatch):
     monkeypatch.setattr(cfg, 'require_maintainer', lambda: None)
     monkeypatch.setattr(wiki, '_model_executable', lambda: {'path': 'codex'})

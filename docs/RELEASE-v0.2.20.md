@@ -23,7 +23,7 @@ A capture, a derived page and a synchronized file are now also refused for the k
 
 ## Attachments are synchronized, and a stopped sync is announced
 
-- What Obsidian opens besides notes now synchronizes with them: pictures, PDF, sound and video up to 20 MB a file, and Canvas, Base and SVG files up to 2 MB, which are text and pass the credential filter like a note. One pass takes up to 20 MB of new files and the rest follows; a changed file always goes at once. A new file of another kind or size stays on its device and the status names it; it no longer stops the sync of all notes. The same holds for a known file that has grown too large.
+- What Obsidian opens besides notes now synchronizes with them: pictures, PDF, sound and video up to 20 MB a file, and Canvas, Base and SVG files up to 2 MB, which are text: like a note they pass the credential filter, and changes made on two devices in different places are merged. One pass takes up to 20 MB of new files and the rest follows; a changed file always goes at once. A new file of another kind or size stays on its device and the status names it; it no longer stops the sync of all notes. The same holds for a known file that has grown too large.
 - Each device tells its own clone, in `.git/info/attributes`, that media files are binary, so that Git changes no line end in them and never merges two versions into a third. A file whose line ends an earlier checkout had changed gets its stored content back.
 - A new brain no longer ignores its `Attachments` folder. An older brain keeps the line `Attachments/**` in its `.gitignore` until the owner removes it on one device and commits that change.
 - A pause names the first file it is about.

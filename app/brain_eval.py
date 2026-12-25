@@ -36,6 +36,6 @@ async def measure(ask,rows,limit=8):
         answers.append({'group':row.get('group',''),'query':row['query'],'rank':rank,'seconds':seconds,'results':paths})
     times=sorted(row['seconds'] for row in answers)
     return {'status':'measured','version':cfg.VERSION,**_score(answers),
-            'seconds':{'median':round(statistics.median(times),2),'p95':times[min(len(times)-1,int(len(times)*.95))],'slowest':times[-1]},
+            'seconds':{'median':round(statistics.median(times),2),'p95':times[-(-len(times)*95//100)-1],'slowest':times[-1]},
             'groups':{name:_score([row for row in answers if row['group']==name]) for name in dict.fromkeys(row['group'] for row in answers)},
             'answers':answers}

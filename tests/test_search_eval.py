@@ -34,6 +34,8 @@ def test_the_median_of_an_even_number_lies_between_the_two_in_the_middle(monkeyp
     monkeypatch.setattr(brain_eval, 'time', SimpleNamespace(monotonic=iter([0, 1, 2, 11]).__next__))
     report = asyncio.run(brain_eval.measure(ask, [{'query': 'one', 'expect': ['a']}, {'query': 'two', 'expect': ['b']}]))
     assert report['seconds'] == {'median': 5, 'p95': 9, 'slowest': 9}
+    monkeypatch.setattr(brain_eval, 'time', SimpleNamespace(monotonic=iter([moment for n in range(1, 21) for moment in (0, n)]).__next__))
+    assert asyncio.run(brain_eval.measure(ask, [{'query': 'one', 'expect': ['a']}] * 20))['seconds'] == {'median': 10.5, 'p95': 19, 'slowest': 20}
 
 
 @pytest.mark.parametrize('rows', [[], [{'query': 'one', 'expect': []}], [{'query': ' ', 'expect': ['a']}], [{'query': 'one', 'expect': ['']}],

@@ -275,9 +275,9 @@ def replacements(paths):
                     'SELECT old.file_path,link.relation_type,new.file_path FROM entity old JOIN relation link ON link.to_id=old.id '
                     "JOIN entity new ON new.id=link.from_id WHERE link.relation_type IN ('supersedes','closes') AND new.file_path LIKE '00-Inbox/AI-Captures/%' AND old.file_path IN ("
                     +','.join('?'*len(paths))+') ORDER BY new.file_path',paths):
-                # The index can lag behind the files: only a note that is there can replace another.
+                # The index can lag behind the files or be damaged: the later note itself must say so.
                 try:
-                    if not safe_path(later).is_file():continue
+                    if f'{kind} {note_link(path,later)}' not in _plain(_note_bytes(safe_path(later))):continue
                 except (OSError,ValueError):continue
                 found.setdefault(path,{}).setdefault('superseded_by' if kind=='supersedes' else 'closed_by',[]).append(later)
     except sqlite3.Error:pass  # The results stay correct without it.
@@ -289,7 +289,8 @@ def sync_notice():
     try:
         status=bounded_json_file(STATE/'maintenance-status.json',1_000_000)
         git=clean_text(status['git'],2000).encode('utf-8','replace').decode();since=datetime.fromisoformat(status['synced_at']);now=datetime.now(TZ)
-        last=datetime.fromisoformat(status['at'])
+        try:last=datetime.fromisoformat(status['at']);now-last
+        except (KeyError,ValueError,TypeError):last=since  # A stopped sync is told also without the time of the last try.
         # A pass that is running now has not failed yet; one that says so for an hour has.
         if git.startswith(('off','not requested')) or now-since<timedelta(hours=3) or git=='pending' and now-last<timedelta(hours=1): return None
         if git.startswith('synced'):

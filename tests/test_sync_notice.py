@@ -41,6 +41,13 @@ def test_a_reason_with_broken_characters_is_still_told(brain):
     assert 'needs review' in notice and notice.encode('utf-8')
 
 
+def test_a_stopped_sync_is_told_without_the_time_of_the_last_try(brain):
+    since = (datetime.now(store.TZ) - timedelta(hours=9)).isoformat()
+    for rest in ({}, {'at': 'invalid'}, {'at': 5}, {'at': '2026-12-25T00:00:00'}):
+        (store.STATE / 'maintenance-status.json').write_text(json.dumps({'git': 'paused: file conflict', 'synced_at': since, **rest}))
+        assert 'file conflict' in store.sync_notice()
+
+
 def test_context_and_a_saved_milestone_carry_the_notice(brain):
     tree = ast.parse((Path(store.__file__).parent / 'brain_server.py').read_text(encoding='utf-8'))
     nodes = [node for node in tree.body if getattr(node, 'name', None) in ('brain_context', 'brain_capture')]
