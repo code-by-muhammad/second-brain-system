@@ -64,7 +64,10 @@ index retry --full
 service stop
 service start
 service recover
+eval
 ```
+
+`eval` asks the running service the questions in `state/search-questions.json` and reports how many expected notes came back, how many in the first three, and the median and slowest time. Run it before and after a change to search. The list is private to the device: rows of `{"query", "english_query", "group", "expect": ["beginning of a vault path"]}`.
 
 `index status` checks current eligible file paths and raw SHA, indexed body, persisted chunk fingerprints/model/vector rows, and a stable source inventory. Historical bootstrap success and equal row counts are insufficient. A retry uses one bootstrap lock and preserves prior status/history; `--full` is required for a stale checksum hidden by preserved size/mtime. Keep the actual receipt and recheck indexed retrieval. Original notes are not normalized or rewritten to make verification pass.
 

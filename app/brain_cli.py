@@ -1,8 +1,11 @@
 """Common commands on Windows, macOS and Linux."""
 import argparse, asyncio, json, os, sys
+from contextlib import asynccontextmanager
+from pathlib import Path
 import brain_settings as cfg
 
-async def mcp_call(name,args):
+@asynccontextmanager
+async def mcp_client():
     import brain_process as processes
     processes.validate_environment()
     if processes.listener_identity() is None:raise processes.OwnershipError('No owned local service is available; no credentials sent.')
@@ -11,14 +14,24 @@ async def mcp_call(name,args):
     from brain_client import owned_http_client
     token=json.loads((cfg.ROOT/'state/client-access.json').read_text())['token']
     transport=StreamableHttpTransport(f'http://127.0.0.1:{cfg.PORT}/mcp',headers={'Authorization':'Bearer '+token},httpx_client_factory=owned_http_client)
-    async with Client(transport,timeout=120) as client: return (await client.call_tool(name,args)).data
+    async with Client(transport,timeout=120) as client:
+        async def call(name,args):return (await client.call_tool(name,args)).data
+        yield call
+
+async def mcp_call(name,args):
+    async with mcp_client() as call:return await call(name,args)
+
+async def measure_search(questions):
+    import brain_eval
+    rows=brain_eval.load(questions)
+    async with mcp_client() as call:return await brain_eval.measure(call,rows)
 
 def main():
     # JSON is a UTF-8 wire response even when a Windows pipe defaults to ANSI.
     # Embedded callers may replace stdout with a text-only stream such as StringIO.
     if hasattr(sys.stdout,'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command',choices=['health','search','read','wiki','service','index','git','selftest'])
+    parser.add_argument('command',choices=['health','search','read','wiki','service','index','git','selftest','eval'])
     parser.add_argument('action',nargs='?',default='status'); parser.add_argument('--limit',type=int,default=4)
     parser.add_argument('--apply',action='store_true',help='Apply an explicitly reviewed legacy migration.')
     parser.add_argument('--requeue-unverified',action='store_true',help='Keep unverified legacy parts pending instead of claiming completion.')
@@ -75,6 +88,9 @@ def main():
             # The same reading of the record that a run does, with no program started.
             result={'status':'selected','executable':wiki._model_executable(),'worker':wiki._worker_summary()}
         else: parser.error('wiki action: status, run, prepare, lint, retry, migrate, relink, configure-model, model')
+    elif args.command=='eval':
+        from brain_eval import QUESTIONS
+        result=asyncio.run(measure_search(QUESTIONS if args.action=='status' else Path(args.action)))
     elif args.command=='selftest':
         from brain_selftest import run
         result=run()
