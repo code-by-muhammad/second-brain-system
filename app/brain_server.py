@@ -103,11 +103,12 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
         compact={}
         for hit in hits.get('results',[]):
             page=hit.get('file_path',''); path,title=page,hit.get('title')
+            try: store.safe_path(page)
+            except ValueError: continue
+            # The index lists a note for some minutes after it was moved or deleted; its page is then the better answer.
             try:
-                # The index lists a note for some minutes after it was moved or deleted; its page is then the better answer.
                 if page in notes and store.safe_path(notes[page][0]).is_file(): path,title=notes[page]
-                store.safe_path(path)
-            except (ValueError,OSError): continue
+            except (ValueError,OSError): pass
             row={'path':path,'title':title,'score':hit.get('score'),
                  'updated_at':hit.get('updated_at'),
                  'snippet':(hit.get('matched_chunk') or hit.get('content') or '')[:950]}
@@ -119,7 +120,7 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
     for arm in results:
         for rank,hit in enumerate(arm['results'],1):
             row=fused.setdefault(hit['path'],{**hit,'fusion_score':0})
-            if not row['snippet'] and hit['snippet']: row.update(hit)
+            if not row['snippet'] and (hit['snippet'] or hit['updated_at']): row.update(hit)
             row['fusion_score']+=1/(30+rank)
     ranked=sorted(fused.values(),key=lambda h:-h['fusion_score'])[:limit]
     # In a thread: other calls are answered while the files are read.

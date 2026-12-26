@@ -157,15 +157,21 @@ def test_a_source_page_and_its_note_count_together_over_two_queries(brain):
     bare = {'file_path': path, 'title': 'Kiosk', 'score': 1.0, 'content': None, 'updated_at': '2026-11-01'}
     best = search_function([bare], [page])('kiosk ka number', 'english kiosk number', 8)['results'][0]
     assert best['path'] == path and best['updated_at'] == '2026-11-01', 'the page says less than any hit on the note'
+    best = search_function([page], [bare])('kiosk ka number', 'english kiosk number', 8)['results'][0]
+    assert best['path'] == path and best['updated_at'] == '2026-11-01'
 
 
-def test_only_the_page_of_a_note_that_is_still_there_gives_its_place(brain):
+def test_only_the_page_of_a_note_that_is_still_there_gives_its_place(brain, monkeypatch):
     path = note('kiosk', '# Harbor kiosk', '2026-11-01T09:00:00+05:00', 1_000_000)
     code = Path(source_page(path, 'Harbor kiosk')).stem
     own = note(f'copy-{code}', '# Bakery', '2026-11-01T09:00:00+05:00', 1_000_000, folder='02-Areas/AI-Memory/Wiki/Sources/Archived/')
     page = source_page(path, 'Harbor kiosk')
     search = lambda hit: search_function([hit])('unrelated', '', 1)['results'][0]['path']
     assert search(page) == path and search(own) == own
+    refuse = store.safe_path
+    monkeypatch.setattr(store, 'safe_path', lambda rel, *rest: refuse('../x') if rel == path else refuse(rel, *rest))
+    assert search(page) == page, 'a note that may not be opened, such as a link, keeps its page'
+    monkeypatch.setattr(store, 'safe_path', refuse)
     (store.VAULT / path).unlink()
     assert search(page) == page, 'the index still lists a note for some minutes after it is gone'
 
@@ -187,6 +193,7 @@ def test_a_source_page_is_kept_when_its_note_or_the_index_is_missing(brain):
     with sqlite3.connect(store.STATE / 'memory.db') as db:
         db.execute('DELETE FROM entity WHERE file_path=?', (path,))
         db.execute('INSERT INTO entity VALUES(NULL, NULL)')
+        db.execute('INSERT INTO entity VALUES(?, ?)', (path, b'damaged'))
     db.close()
     assert page in search()
     (store.STATE / 'memory.db').write_bytes(b'not a database' * 100)

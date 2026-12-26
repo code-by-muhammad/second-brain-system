@@ -271,10 +271,10 @@ def source_notes():
     from contextlib import closing
     try:
         with closing(sqlite3.connect((STATE/'memory.db').resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as index:
-            rows=[row for row in index.execute('SELECT file_path,title FROM entity') if isinstance(row[0],str)]
+            rows=[row for row in index.execute('SELECT file_path,title FROM entity') if all(isinstance(value,str) for value in row)]
     except sqlite3.Error:return {}  # The results stay correct without it, with the pages in them.
-    notes={f'{_WIKI}sources/{digest(row[0].encode())[:16]}.md':row for row in rows}
-    return {path:notes[path.casefold()] for path,_ in rows if path.casefold() in notes}
+    notes={f'02-Areas/AI-Memory/Wiki/Sources/{digest(row[0].encode())[:16]}.md':row for row in rows}
+    return {path:notes[path] for path,_ in rows if path in notes}
 
 
 def replacements(paths):
