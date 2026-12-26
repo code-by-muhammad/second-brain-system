@@ -806,15 +806,16 @@ def test_self_test_reports_every_step_and_stops_claiming_when_nothing_was_saved(
         async def __aenter__(self):
             log=state['started'][-1].get('log_file')
             if log is not None:
-                log.write('brain_process.OwnershipError: synthetic private detail\n')
+                log.write(f'brain_process.{refusal}: synthetic private detail\n')
                 log.flush()
             raise OSError('adapter did not start')
     monkeypatch.setattr(fastmcp,'Client',Broken)
-    report=selftest.run()
-    assert [row['check'] for row in report['checks']]==['self-test '+name for name in selftest.STEPS] and report['failed']==6
-    assert all('adapter did not start' in row['detail'] for row in report['checks'])
-    assert 'adapter could not verify the local service' in report['checks'][0]['detail']
-    assert all('synthetic private detail' not in row['detail'] for row in report['checks'])
+    for refusal in ('OwnershipError','ProcessUnsettled','_MacInventoryChanged'):
+        report=selftest.run()
+        assert [row['check'] for row in report['checks']]==['self-test '+name for name in selftest.STEPS] and report['failed']==6
+        assert all('adapter did not start' in row['detail'] for row in report['checks'])
+        assert 'adapter could not verify the local service' in report['checks'][0]['detail'],refusal
+        assert all('synthetic private detail' not in row['detail'] for row in report['checks'])
     monkeypatch.setattr(fastmcp,'Client',Client)
     state['capture']=None;state['tools']=set(REQUIRED)-{'brain_capture'}
     report=selftest.run()

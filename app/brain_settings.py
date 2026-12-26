@@ -3,7 +3,7 @@ from __future__ import annotations
 import json, os, sys, re, stat
 from pathlib import Path
 
-VERSION = '0.2.19'
+VERSION = '0.2.20'
 ROOT = Path(os.environ.get('BRAIN_SYSTEM_ROOT', str(Path(__file__).resolve().parents[1]))).resolve()
 DEVICE_PATH = ROOT / 'device.json'
 DEVICE = json.loads(DEVICE_PATH.read_text(encoding='utf-8')) if DEVICE_PATH.exists() else {}
@@ -112,7 +112,27 @@ def environment():
     for key in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'NUMEXPR_NUM_THREADS'):
         env[key] = '1'
     env['TOKENIZERS_PARALLELISM'] = 'false'
+    # SQLite's own compiled-in maximum. Below the size of the index file each search makes hundreds of thousands of
+    # small reads: 334,000 measured on a 1.7 GB index, 6,000 with the file mapped. It is file cache, not private memory.
+    env['BASIC_MEMORY_SQLITE_MMAP_SIZE'] = str(0x7fff0000)
     return env
+
+def wiki_schedule():
+    """How many notes the service gives the wiki compiler each hour; 0 without the owner's own choice (wiki schedule)."""
+    try:
+        if ROLE != 'maintainer' or sys.platform == 'linux':
+            return 0
+        path = STATE / 'wiki-schedule.json'
+        if not path.is_file():  # Opening a pipe would wait for ever.
+            return 0
+        with path.open('rb') as stream:
+            raw = stream.read(1001)
+        value = json.loads(raw) if len(raw) <= 1000 else None
+        if type(value) is not dict or set(value) != {'format', 'limit'} or any(type(n) is not int for n in value.values()):
+            return 0
+        return value['limit'] if value['format'] == 1 and 0 <= value['limit'] <= 8 else 0
+    except (OSError, ValueError, RecursionError):
+        return 0
 
 def require_maintainer():
     if ROLE != 'maintainer': raise PermissionError('This device is capture/search only; shared derived writes belong to the designated maintainer.')

@@ -8,6 +8,7 @@ import os
 import stat
 import socket
 import sys
+import threading
 import time
 from types import SimpleNamespace
 from pathlib import Path
@@ -27,6 +28,10 @@ class OwnershipError(RuntimeError): pass
 
 
 class _MacInventoryChanged(OwnershipError): pass
+
+
+class ProcessUnsettled(OwnershipError):
+    """A process that could not be read, as in the middle of its start; the next look can settle it."""
 
 
 def _path(value): return os.path.normcase(str(Path(value).resolve()))
@@ -360,7 +365,7 @@ def inspect(pid,*,required=False):
     except psutil.NoSuchProcess:return None
     except (psutil.AccessDenied,psutil.ZombieProcess) as error:
         if sys.platform=='linux' and _linux_lifetime(pid) is None:return None
-        raise OwnershipError('Runtime process metadata could not be verified.') from error
+        raise ProcessUnsettled('Runtime process metadata could not be verified.') from error
     finally:
         for parent in parents:parent.close()
         if handle is not None:api.CloseHandle(handle)
@@ -384,7 +389,9 @@ def roots():
             if not exact_script and not index_args:continue
             if os.name!='nt' and not original_name and not exact_script:
                 if not any(_path(value) in _bm_paths() for value in index_args):continue
-            if sys.platform=='linux' and not known_name:
+            if not known_name:
+                # The file behind the interpreter's link gives the name, such as python3.12. A framework Python has it
+                # only for the first milliseconds, until it replaces itself by its app image.
                 launchers=_launchers()
                 selected_names={Path(value).name.lower() for value in set(launchers)|set(launchers.values())}
                 known_name=(process.info.get('name') or '').lower() in selected_names
@@ -393,14 +400,14 @@ def roots():
                 # being owned. Only a selected executable merits deeper proof.
                 try:executable=_path(psutil.Process(process.pid).exe())
                 except psutil.NoSuchProcess:continue
-                except psutil.Error:raise OwnershipError('Exact runtime candidate executable is unreadable.') from None
+                except psutil.Error:raise ProcessUnsettled('Exact runtime candidate executable is unreadable.') from None
                 launchers=_launchers()
                 if executable not in set(launchers)|set(launchers.values())|_bm_paths():continue
             owned=inspect(process.pid)
             if owned is not None:
                 if not known_name:
                     owned.close()
-                    raise OwnershipError('A selected runtime process uses an unqualified image name; pending work is preserved, not empty.')
+                    raise ProcessUnsettled('A selected runtime process uses an unqualified image name; pending work is preserved, not empty.')
                 result.append(owned)
         return result
     except BaseException:
@@ -543,17 +550,17 @@ def _mac_listeners():
     deadline = time.monotonic()+1.5
     unverified = False
     for attempt in range(3):
-        if attempt and time.monotonic() >= deadline:
+        if attempt > 1 and time.monotonic() >= deadline:
             break
-        changed = False
+        changed = None
         unreadable = False
         unverified = False
         try:
             first = inventory.read(cfg.PORT, timeout=5)
             result, _starting = _mac_socket_snapshot()
             again = inventory.read(cfg.PORT, timeout=5)
-        except _MacInventoryChanged:
-            changed = True
+        except (_MacInventoryChanged, ProcessUnsettled) as error:
+            changed = error
         except inventory.InventoryError:
             unreadable = True
         if unreadable:
@@ -571,9 +578,12 @@ def _mac_listeners():
                     raise OwnershipError('Port has multiple, foreign or unverified listeners; no credentials sent.')
                 unverified = bool(first) and not result
             # Includes G=1/S=0, G=0/S=1, and a changing global table.
-        if attempt == 2 or time.monotonic() >= deadline:
+        # A busy Mac can need all of that time for one look; there is always a second one.
+        if attempt == 2 or attempt and time.monotonic() >= deadline:
             break
         time.sleep(.02)
+    if changed:
+        raise changed
     if unverified:
         raise OwnershipError('Configured IPv4 destination has no verified socket owner; no credentials sent.')
     raise OwnershipError('Socket inventory changed during inspection; no credentials sent.')
@@ -799,6 +809,51 @@ def _supervisor_limit():
 
 
 SERVER_LIMIT=None  # What brain_server read at its start, for brain_health to report without reading the job again.
+
+
+def answer_at_normal_priority():
+    """Give this process normal CPU, disk and memory priority on Windows; the caller is the one that answers people.
+
+    Task Scheduler starts the service at low priority, its default for a task, and every child inherits that. The same
+    search took 6 seconds at normal and 17 to 24 at low priority. The repair, maintenance and wiki passes stay low; the
+    server itself indexes a changed note, one at a time, at its own priority. A refusal changes nothing."""
+    if os.name!='nt':return
+    me=psutil.Process()
+    try:me.nice(psutil.NORMAL_PRIORITY_CLASS);me.ionice(psutil.IOPRIO_NORMAL)
+    except psutil.Error:pass
+    kernel=ctypes.WinDLL('kernel32');kernel.GetCurrentProcess.restype=wt.HANDLE
+    # ProcessMemoryPriority, MEMORY_PRIORITY_NORMAL: pages of a low priority process leave the file cache first.
+    kernel.SetProcessInformation(wt.HANDLE(kernel.GetCurrentProcess()),0,ctypes.byref(wt.ULONG(5)),4)
+
+
+_AHEAD=threading.Lock()
+
+
+def start_read_ahead(path):
+    """Bring a file that is read all over, such as the search index, back into Windows' file cache in one go.
+
+    Other programs push it out within minutes. The search after that got it back in small pieces, one after the other:
+    3 GB of reads and 20 to 35 seconds on a 1.7 GB index, while the same file read in order takes about one second.
+    The caller does not wait for it. A file that is still in the cache costs 0.4 seconds of one CPU core.
+    Windows only: on macOS and Linux closing a second handle ends the locks SQLite holds on the file."""
+    if os.name!='nt' or not _AHEAD.acquire(blocking=False):return
+    try:threading.Thread(target=_read_ahead,args=(path,),daemon=True).start()
+    except RuntimeError:_AHEAD.release()  # No thread to spare: the search goes on without it.
+
+
+def _read_ahead(path):
+    try:
+        size=os.path.getsize(path)
+        # Reading more than fits would push out what it has just brought in.
+        if psutil.virtual_memory().available<size:return
+        block=bytearray(4*1024*1024)
+        with open(path,'rb',buffering=0) as handle:
+            for place in range(0,size,len(block)):
+                handle.seek(place)
+                try:handle.readinto(block)
+                except PermissionError:pass  # SQLite locks a place at 1 GiB for a moment when a last connection closes.
+    except OSError:pass
+    finally:_AHEAD.release()
 
 
 def memory_guard(limit=None):

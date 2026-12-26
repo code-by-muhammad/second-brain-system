@@ -115,6 +115,8 @@ def fake_sync_git(monkeypatch, expected_text):
             assert not graft.exists()
             assert not any(p.is_symlink() or p.is_junction() for p in (graft, *graft.parents))
             output = '.git/info/grafts\n'
+        elif args == ['rev-parse', '--git-path', 'info/attributes']:
+            output = '.git/info/attributes\n'
         elif args == ['config', '--get', 'remote.origin.url']:
             output = 'synthetic-remote\n'
         elif args and args[0] == 'diff':
@@ -135,8 +137,8 @@ def fake_sync_git(monkeypatch, expected_text):
             kwargs['stdout'].write(encoded)
             kwargs['stdout'].flush()
             return subprocess.CompletedProcess(command, 0, None, None)
-        elif args == ['status', '--porcelain', '--untracked-files=all']:
-            output = '?? synthetic-unrelated.txt\n'
+        elif args == ['status', '--porcelain', '-z', '--untracked-files=all']:
+            output = '?? synthetic-unrelated.txt\0'
         else:
             raise AssertionError('Unapproved synthetic Git operation: ' + repr(args))
         return subprocess.CompletedProcess(command, 0, output, '')
@@ -171,7 +173,7 @@ def test_r135_sync_requests_bounded_decoded_characters_before_loading_tiny_origi
     assert requests and result.startswith('paused: other local changes')
     assert any(command[0] == 'add' for command in calls)
     assert calls.index(['rev-parse', '--git-path', 'info/grafts']) < next(i for i, command in enumerate(calls) if command[0] == 'add')
-    assert ['status', '--porcelain', '--untracked-files=all'] in calls
+    assert ['status', '--porcelain', '-z', '--untracked-files=all'] in calls
     assert not (s.VAULT / '.git/info/grafts').exists()
     with io.open(path, 'rb') as stream:
         assert stream.read(len(raw) + 1) == raw

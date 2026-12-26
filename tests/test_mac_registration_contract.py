@@ -329,6 +329,59 @@ def test_successful_explicit_start_enables_then_bootstraps_then_kickstarts(monke
     assert calls==[['enable',ADDRESS],['bootstrap',DOMAIN,str(registration.path)],['kickstart',ADDRESS]]
 
 
+def starting_job(monkeypatch,looks,**unread):
+    """A real inspection of a job for which launchd and psutil give `looks`, one after the other, the last one for ever."""
+    import brain_process as processes
+    clock=[100.0]
+    registration,calls=manager_fixture(monkeypatch,present=True,file_present=True)
+    run=native.command
+    def command(arguments,**_):
+        if arguments!=['print',ADDRESS]:return run(arguments)
+        calls.append(arguments);look=looks[0] if len(looks)==1 else looks.pop(0)
+        monkeypatch.setattr(processes,'inspect',lambda pid,required:look[1]())
+        return 0,loaded(pid='123',**look[0]),b''
+    monkeypatch.setattr(native,'command',command)
+    monkeypatch.setattr(native,'time',SimpleNamespace(monotonic=lambda:clock[0],sleep=lambda seconds:clock.__setitem__(0,clock[0]+seconds)))
+    return registration,clock,calls
+
+
+def refused(error):
+    def inspect():raise error
+    return inspect
+
+
+def ours():return SimpleNamespace(role='supervisor',close=lambda:None)
+
+
+def test_a_job_that_launchd_is_still_starting_is_looked_at_again(monkeypatch):
+    """Measured on macOS 27: for some milliseconds launchd gives the state xpcproxy, or running with a command line
+    that cannot be read."""
+    import brain_process as processes
+    unread=refused(processes.ProcessUnsettled('Runtime process metadata could not be verified.'))
+    registration,clock,_=starting_job(monkeypatch,[({'state':'xpcproxy'},ours),({'state':'running'},unread),({'state':'running'},ours)])
+    assert registration.inspect(deadline=105)['running'] and clock[0]<101
+
+
+@pytest.mark.parametrize(('deadline','until'),[(None,103),(101,101)])
+def test_a_job_that_never_settles_is_refused_within_the_time(monkeypatch,deadline,until):
+    registration,clock,_=starting_job(monkeypatch,[({'state':'xpcproxy'},ours)])
+    with pytest.raises(native.RegistrationError,match='still being started'):registration.inspect(deadline=deadline)
+    assert until-.3<clock[0]<=until
+
+
+@pytest.mark.parametrize('case',['foreign definition','foreign process','other role','unknown state'])
+def test_a_lasting_refusal_is_final_at_the_first_look(monkeypatch,case):
+    """A job that turns into ours only after such a refusal must not be taken as the one that was started."""
+    import brain_process as processes
+    first={'foreign definition':({'state':'running','program':'/foreign/python'},ours),
+        'foreign process':({'state':'running'},refused(processes.OwnershipError('Runtime script uses an unrecognized interpreter.'))),
+        'other role':({'state':'running'},lambda:SimpleNamespace(role='server',close=lambda:None)),
+        'unknown state':({'state':'spawn failed'},ours)}[case]
+    registration,clock,calls=starting_job(monkeypatch,[first,({'state':'running'},ours)])
+    with pytest.raises(native.RegistrationError):registration.inspect()
+    assert clock==[100.0] and calls.count(['print',ADDRESS])==1
+
+
 @pytest.mark.skipif(os.name=='nt',reason='Actual POSIX nofollow/owned-file/fsync contract')
 @pytest.mark.parametrize('disappear',[False,True])
 def test_native_install_cas_success_and_postreplace_disappearance(tmp_path,monkeypatch,disappear):

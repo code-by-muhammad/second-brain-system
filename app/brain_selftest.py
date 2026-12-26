@@ -79,7 +79,8 @@ def run():
             # Classify known startup failures without copying arbitrary child stderr into the report.
             adapter_stderr.seek(0)
             lines=adapter_stderr.read(65536).splitlines()
-            if any(line.startswith('brain_process.OwnershipError:') for line in lines):
+            # Every error of that module is an ownership refusal; some have a name of their own.
+            if any(line.startswith('brain_process.') for line in lines):
                 detail=' (adapter could not verify the local service; run brain_cli.py service inspect)'
             elif any(line.startswith('RuntimeError: Authenticated Second Brain tools are not ready;') for line in lines):
                 detail=' (the local service did not expose the authenticated tools in time)'

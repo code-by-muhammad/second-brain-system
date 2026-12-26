@@ -1,4 +1,4 @@
-# Second Brain setup guide (v0.2.19)
+# Second Brain setup guide (v0.2.20)
 
 One guide for a new device and for a device that already runs Second Brain. One command does the setup. This guide tells you what to prepare, what the command asks, and how to read its result.
 
@@ -18,7 +18,7 @@ A chat without terminal access cannot do this.
 | Grok Bot on its computer | Supported when `~/agent-data/workflows` is present, or with `--clients grok`. |
 | Notes kept on one device, no GitHub | Supported. Sync shows "off" and the check passes. |
 
-Release identity. Tag `v0.2.19`. The setup command checks the commit of the checkout it runs. Software repository: `https://github.com/code-by-muhammad/second-brain-system` (public, no account needed).
+Release identity. Tag `v0.2.20`. The setup command checks the commit of the checkout it runs. Software repository: `https://github.com/code-by-muhammad/second-brain-system` (public, no account needed).
 
 ## 1. Rules
 
@@ -47,19 +47,19 @@ You do not need a GitHub account. Sync is an optional extra (section 6).
 
 Mac and Linux:
 
-When this release is published, download `setup.sh` or `setup.ps1` from the v0.2.19 GitHub release and check its SHA256 against the hash on that release page before running it. Until then, or when the checkout is already on the machine, run its setup directly. `<runtime>` is `~/.local/share/second-brain` unless `SECOND_BRAIN_ROOT` was set; on the Grok Bot computer it is `/home/box/.local/share/second-brain`.
+When this release is published, download `setup.sh` or `setup.ps1` from the v0.2.20 GitHub release and check its SHA256 against the hash on that release page before running it. Until then, or when the checkout is already on the machine, run its setup directly. `<runtime>` is `~/.local/share/second-brain` unless `SECOND_BRAIN_ROOT` was set; on the Grok Bot computer it is `/home/box/.local/share/second-brain`.
 
 ```text
-uv run --no-project --python 3.12 python -I -B "<runtime>/releases/v0.2.19/setup_device.py" --root "<runtime>" --yes --vault "<notes>" --role capture
+uv run --no-project --python 3.12 python -I -B "<runtime>/releases/v0.2.20/setup_device.py" --root "<runtime>" --yes --vault "<notes>" --role capture
 ```
 
 Windows PowerShell, from the published `setup.ps1` or, with the checkout already at the release path:
 
 ```text
-& uv run --no-project --python 3.12 python -I -B "<runtime>\releases\v0.2.19\setup_device.py" --root "<runtime>" --yes --vault "<notes>" --role capture
+& uv run --no-project --python 3.12 python -I -B "<runtime>\releases\v0.2.20\setup_device.py" --root "<runtime>" --yes --vault "<notes>" --role capture
 ```
 
-The command runs the checkout at `<runtime>/releases/v0.2.19` and checks that tag. A release folder kept from an earlier run must match that checkout. If any check fails, nothing runs. Options below are added after `setup_device.py`.
+The command runs the checkout at `<runtime>/releases/v0.2.20` and checks that tag. A release folder kept from an earlier run must match that checkout. If any check fails, nothing runs. Options below are added after `setup_device.py`.
 
 What it asks on a new device:
 
@@ -103,7 +103,7 @@ If an initial setup was interrupted, rerun its original release command with the
 The command ends with a list like this:
 
 ```text
-PASS   service health: status running, version 0.2.19
+PASS   service health: status running, version 0.2.20
 PASS   Claude Code connection: points at this runtime
 PASS   Claude Code instructions: one block matching this release
 PASS   Claude Code skill: ...
@@ -135,12 +135,12 @@ If your assistant files are links to one shared rules or skills folder inside yo
 
 ## 5. Updating a device that already runs Second Brain
 
-Run the verified v0.2.19 checkout at the exact path below. The wizard checks the local tag, checkout and manifest. Keep the interpreter recorded in `device.json` and the previous release checkout for rollback. The updater accepts the exact installed application map from a verified prior checkout or a complete map for that version in the candidate's sealed predecessor catalog. The catalog includes specific builds of v0.2.14 and v0.2.15.
+Run the verified v0.2.20 checkout at the exact path below. The wizard checks the local tag, checkout and manifest. Keep the interpreter recorded in `device.json` and the previous release checkout for rollback. The updater accepts the exact installed application map from a verified prior checkout or a complete map for that version in the candidate's sealed predecessor catalog. The catalog includes specific builds of v0.2.14 and v0.2.15.
 
 Windows, macOS and Ubuntu with systemd use their existing registrations. A proven-unregistered Linux device without systemd can register its first user-space service in the same held transaction. Pass `--no-service` for a version change only on that proven-unregistered backend. A registered device needs its existing enabled service; an incomplete registration requires inspection before setup.
 
 ```text
-uv run --no-project --python 3.12 python -I -B /home/box/.local/share/second-brain/releases/v0.2.19/setup_device.py --root /home/box/.local/share/second-brain --yes --role capture
+uv run --no-project --python 3.12 python -I -B /home/box/.local/share/second-brain/releases/v0.2.20/setup_device.py --root /home/box/.local/share/second-brain --yes --role capture
 ```
 
 Replace both copies of the runtime path on any other device. Then run the same command with `--check --selftest` instead of `--yes --role capture`. On Linux and macOS, Claude Code, Codex and Grok Bot each keep one entry whose command is `<runtime>/bin/second-brain-mcp` with no arguments. Do not register the Python inside a release folder. Codex may still have its own timeout and environment keys. Windows keeps the recorded Python.
@@ -156,8 +156,8 @@ During:
 
 - [ ] Wait for the result. Do not interrupt it. The service stops only after every check has passed.
 
-If a v0.2.15 or older index worker is still live, setup defers before ending the old service. Wait for that pass to finish and rerun the same command. Check the private upgrade receipt if setup reports a recovery hold. Use its exact UUID and recorded controller Python with the verified v0.2.19 `update.py --recover --hold-id` procedure in [Device setup](DEVICE-SETUP.md#recovery).
-- [ ] "Update deferred before a hold was created": nothing changed and the old version is still running. The reason is printed with it. Fix that cause and run the command again.
+If a v0.2.15 or older index worker is still live, setup defers before ending the old service. Wait for that pass to finish and rerun the same command. Check the private upgrade receipt if setup reports a recovery hold. Use its exact UUID and recorded controller Python with the verified v0.2.20 `update.py --recover --hold-id` procedure in [Device setup](DEVICE-SETUP.md#recovery).
+- [ ] "Update deferred before a hold was created": nothing changed and the old version is still running. The reason is printed with it. Fix that cause and run the command again. A wiki run or a sync that is under way is such a cause too: run the command again ten minutes later.
 - [ ] "Upgrade failed; previous runtime health verified": it rolled back and the old version is running. Keep the files under the runtime's `state` folder and get the reason before a second attempt.
 - [ ] "Transaction outcome is uncertain": stop. Do not start, stop or delete anything. Ask the maintainer of this software.
 
@@ -180,8 +180,20 @@ First device:
 
 An additional device for the same notes:
 
-- [ ] `gh repo clone "<ACCOUNT>/<NOTES REPO>" "<NOTES FOLDER>"` first.
+- [ ] `gh repo clone "<ACCOUNT>/<NOTES REPO>" "<NOTES FOLDER>" -- -c core.longpaths=true -c core.autocrlf=false` first. Without the first setting Windows leaves the folder empty when one note's full path is 260 characters or longer; the second keeps every file as it was stored.
 - [ ] Then run the one command with `--vault "<NOTES FOLDER>" --role capture`.
+
+What is synchronized:
+
+- [ ] Notes in the shared folders, and the other files Obsidian opens: bases, canvases, pictures, PDF, sound and video, in the shared folders or in `Attachments`. One file may be 20 MB (a base, canvas or SVG 2 MB), and one pass takes 20 MB of new files, so many pictures follow over several passes. Files that the `.gitignore` of the notes names are never synchronized: a brain that was started before v0.2.20 has a line `Attachments/**` there; when you want its pictures on all devices, remove it on one of them and commit that change yourself; the next sync sends it.
+- [ ] Any other new file stays on the device where it is, and the notes go on. The "notes sync" line then says "synced; 1 file stays on this device only" with its name and the reason.
+- [ ] A deleted or renamed note or file, and a change to a shared file outside the note folders such as `.gitignore`, stops the sync until you commit it yourself, so that a mistake does not reach the other devices. So do two different versions of one file. After three hours without a sync every assistant on that device tells you so and gives the reason.
+- [ ] Pictures, PDF, sound and video are not read for passwords or keys. Do not keep a picture of one in the notes.
+
+Restore the notes on a new computer, or check that you could:
+
+- [ ] Clone them into an empty folder with the command above. `git -C "<NOTES FOLDER>" fsck` must report no error, and the number of `.md` files must match the other device.
+- [ ] Then run the one command with `--vault "<NOTES FOLDER>"`. The search index is built again from the notes; it is not part of the repository.
 
 Rules:
 
@@ -208,7 +220,8 @@ Who writes the pages. The assistant program you choose, Claude (`claude`) or Cod
 - [ ] Check it: the acceptance check line `wiki assistant` is PASS with the program's path.
 - [ ] Windows needs the real program file (`claude.exe` or `codex.exe`), not a `.cmd` or `.ps1` launcher. If the choice is refused for that reason, install the assistant's native Windows version.
 - [ ] Model: Claude builds with `claude-opus-5-5` and Codex with `gpt-6.1-sol`, both at reasoning effort `high`, on every device, whatever that account's own default is. These are large models, so a run uses a noticeable part of a plan's usage. To use another: `"<DEVICE PYTHON>" "<RUNTIME>/app/brain_cli.py" wiki configure-model --executable "<path the setup printed>" --model <name> --effort <level>`. A model your account cannot use makes the run fail with the assistant's own message and publishes nothing.
-- [ ] Build: `"<DEVICE PYTHON>" "<RUNTIME>/app/brain_cli.py" wiki run`. In PowerShell put `& ` in front of a command that starts with a quote. One run handles a few notes. Run it again for more. `wiki status` shows what is waiting.
+- [ ] Build: `"<DEVICE PYTHON>" "<RUNTIME>/app/brain_cli.py" wiki run`. In PowerShell put `& ` in front of a command that starts with a quote. One run handles a few notes. Run it again for more. `wiki status` shows what is waiting. Notes with a decision and notes written by a person come first, newest first; milestones without a decision come after them.
+- [ ] Build by itself, once an hour: `"<DEVICE PYTHON>" "<RUNTIME>/app/brain_cli.py" wiki schedule --limit 4`. The service then gives the assistant up to that many notes each hour (at most 8), with the same cost as a run by hand. `--limit 0` ends it. Nothing is scheduled until you run this. Use one schedule only: switch off any other timer or automation that runs the compiler. Windows and macOS.
 - [ ] The assistant gets the note text on standard input, with none of your assistant settings, no hooks and no MCP servers. Claude runs with no tools at all and with file attachments switched off. Codex cannot be started with no tools: it runs in its read-only sandbox with every tool it lets us switch off switched off, and a few remain. If you want the model to have no tools at all, choose Claude. One exception with Claude: settings that an administrator manages for the whole computer (a company policy) still apply, including any hooks in them, and such a hook sees the note text. Second Brain cannot switch those off. On a company-managed computer, ask the administrator first or use Codex. Its answer is checked against the notes before any page is written.
 - [ ] "model authentication/quota requires attention": sign in to that assistant, or wait for your usage to reset, then run `"<DEVICE PYTHON>" "<RUNTIME>/app/brain_cli.py" wiki retry` and `wiki run` again.
 
@@ -238,9 +251,9 @@ Who writes the pages. The assistant program you choose, Claude (`claude`) or Cod
 | "wiki assistant: ...; the last wiki run needs attention" | An earlier `wiki run` stopped, for example because no assistant was chosen yet. Run `"<DEVICE PYTHON>" "<RUNTIME>/app/brain_cli.py" wiki status` to read why, fix that, then `wiki retry`, and run the command with `--check`. |
 | A `self-test` line says FAIL | The text after it is the reason. "connection" or "tools": the service is not answering; run the command with `--check` and fix what it shows first. "save": the notes folder cannot be written. "search" alone: the note was saved and read but not found; run it once more after a minute, and if it stays, send the full output to the maintainer of this software. |
 | "notes sync: needs attention" | Read the text after it. Usual causes: no network, the GitHub sign-in expired, or other uncommitted files in the notes folder. |
-| "notes sync: paused" | The text after it says what blocks the sync: a conflict between two devices, files you staged yourself, or other uncommitted files. Nothing is lost. Clear that in the notes folder with Git and the sync resumes. |
+| "notes sync: paused" | The text after it says what blocks the sync: a conflict between two devices, files you staged yourself, or a deleted or renamed note. Nothing is lost. Clear that in the notes folder with Git and the sync resumes. |
 | After a restart the service is not running | Mac: `launchctl list | grep second-brain`. Windows: the task `SecondBrainLocalService`. Linux with systemd: `systemctl --user status second-brain.service`. Linux without systemd: `~/.config/second-brain/boot-start`, then run the command with `--check`. On a host that runs neither `~/.profile`, crontab, nor an autostart runner, the assistant command `<runtime>/bin/second-brain-mcp` runs that same boot check before it connects. |
-| "The inherited runtime directory is not this user session" or "This native backend requires Ubuntu24.04/systemd255" on v0.2.13 | Update to v0.2.19. Those refusals stay on a host whose PID 1 is systemd. A host whose PID 1 is not systemd uses the user-space service instead. |
+| "The inherited runtime directory is not this user session" or "This native backend requires Ubuntu24.04/systemd255" on v0.2.13 | Update to v0.2.20. Those refusals stay on a host whose PID 1 is systemd. A host whose PID 1 is not systemd uses the user-space service instead. |
 | "already reports version ..., but the installed runtime does not match" | This checkout is the same version as the device, and `app/` is an older build. The command changed nothing. Install it as the next version under `releases/` and run that setup. |
 | "Grok Bot connection" fails, or the bot has no `brain_` tools | The spec at `~/agent-data/workflows/second-brain/mcp-registration.json` must be the only `second-brain` server. Add that command, args and empty env in the Grok Bot account, then open a new chat. Delete that workflow folder only when it points at this runtime and you want the assistant removed; setup writes it again when Grok Bot is selected. |
 
