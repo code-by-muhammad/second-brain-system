@@ -56,7 +56,7 @@ Earlier captures are not changed.
 
 ## A start on macOS no longer fails now and then
 
-A new process on macOS changes its shape for some milliseconds: first it is launchd's helper `xpcproxy`, then `python3.12`, and a framework Python, such as Homebrew's, then replaces itself by its app image, named `Python`. A start checks that the process is ours. It took one look in that time as final, so now and then it ended, for example with `A selected runtime process uses an unqualified image name`, although the service was coming up. The check now knows both names of the interpreter, and a start looks again until its time is over. The check of the listener, which every request uses too, looks at least twice. A stop still refuses at the first look and can be repeated.
+A new process on macOS changes its shape for some milliseconds: first it is launchd's helper `xpcproxy`, then `python3.12`, and a framework Python, such as Homebrew's, then replaces itself by its app image, named `Python`. A start checks that the process is ours. It took one look in that time as final, so now and then it ended, for example with `A selected runtime process uses an unqualified image name`, although the service was coming up. The check now knows both names of the interpreter, and a process that launchd is still starting, or that cannot be read in that moment, is looked at again for up to 3 seconds; the check of the listener looks again once or twice. Every other refusal is final at the first look, as before.
 
 Measured on one Mac on the process check alone, with a test service that launchd started 400 times for each version: the old check refused in 149 starts, 1 in the first run of 200 and 148 in the second, the new one in none.
 
