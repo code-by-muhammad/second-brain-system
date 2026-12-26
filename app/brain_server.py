@@ -91,6 +91,7 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
     store.clean_text(query,1000); store.clean_text(english_query,1000)
     limit=max(1,min(limit,15)); results=[]
     brain_process.start_read_ahead(cfg.STATE/'memory.db')
+    notes=await anyio.to_thread.run_sync(store.source_notes)
     for q in dict.fromkeys([query,english_query]):
         if not q.strip(): continue
         try:
@@ -99,19 +100,23 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
         except Exception:
             results.append({'query':q,'results':[],'status':'index unavailable; fresh-file fallback active'})
             continue
-        compact=[]
+        compact={}
         for hit in hits.get('results',[]):
-            path=hit.get('file_path','')
+            page=hit.get('file_path',''); path=notes.get(page,page)
             try: store.safe_path(path)
             except ValueError: continue
-            compact.append({'path':path,'title':hit.get('title'),'score':hit.get('score'),
-                            'updated_at':hit.get('updated_at'),
-                            'snippet':(hit.get('matched_chunk') or hit.get('content') or '')[:950]})
-        results.append({'query':q,'results':await anyio.to_thread.run_sync(store.as_notes,compact),'has_more':hits.get('has_more',False)})
+            row={'path':path,'title':hit.get('title'),'score':hit.get('score'),
+                 'updated_at':hit.get('updated_at'),
+                 'snippet':(hit.get('matched_chunk') or hit.get('content') or '')[:950]}
+            # A source page of the wiki gives its place to the note it stands for, but not its own text and time.
+            if path==page: compact[path]=row
+            else: compact.setdefault(path,{**row,'updated_at':None,'snippet':''})
+        results.append({'query':q,'results':list(compact.values()),'has_more':hits.get('has_more',False)})
     fused={}
     for arm in results:
         for rank,hit in enumerate(arm['results'],1):
             row=fused.setdefault(hit['path'],{**hit,'fusion_score':0})
+            if not row['snippet']: row.update(hit)
             row['fusion_score']+=1/(30+rank)
     ranked=sorted(fused.values(),key=lambda h:-h['fusion_score'])[:limit]
     # In a thread: other calls are answered while the files are read.
@@ -121,9 +126,8 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
     # fill what the index left open.
     kept={hit['path'] for hit in ranked}
     combined={hit['path']:hit for pair in zip_longest(ranked,[hit for hit in fresh.added if hit['path'] not in kept]) for hit in pair if hit}
-    if len(combined)<limit:
-        for hit in await anyio.to_thread.run_sync(store.as_notes,fresh):
-            if len(combined)<limit:combined.setdefault(hit['path'],hit)
+    for hit in fresh:
+        if len(combined)<limit and notes.get(hit['path']) not in combined:combined.setdefault(hit['path'],hit)
     later=await anyio.to_thread.run_sync(store.replacements,list(combined))
     combined=[{'fusion_score':0,**fused.get(path,hit),'date':fresh.dates.get(path),**later.get(path,{})} for path,hit in combined.items()]
     return {'results':combined,'indexed':results,'fresh_file_matches':fresh,'fresh_file_scope':getattr(fresh,'scope',{'status':'unknown'}),

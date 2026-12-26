@@ -6,6 +6,7 @@ import json
 from itertools import zip_longest
 import os
 from pathlib import Path
+import sqlite3
 import time
 from types import SimpleNamespace
 
@@ -121,14 +122,18 @@ def test_pages_that_list_every_subject_are_not_the_newest_on_one(brain):
 
 
 def source_page(path, title):
-    """The page the wiki compiler writes for a note, in the compiler's own words."""
+    """The page the wiki compiler writes for a note, by the compiler's own function; the index then lists every note."""
     target, text, _ = wiki._source_note({'path': path, 'title': title, 'date': '2026-11-01', 'sha256': '0' * 64}, [])
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding='utf-8')
+    with sqlite3.connect(store.STATE / 'memory.db') as db:
+        db.execute('CREATE TABLE IF NOT EXISTS entity(file_path TEXT)')
+        db.executemany('INSERT INTO entity VALUES(?)', [(p.relative_to(store.VAULT).as_posix(),) for p in store.VAULT.rglob('*') if p.is_file()])
+    db.close()
     return target.relative_to(store.VAULT).as_posix()
 
 
-@pytest.mark.parametrize('name', ['old', '2026-11-01 Call with Dana & Lee, 40% done', 'C# [draft]'])
+@pytest.mark.parametrize('name', ['old', '2026-11-01 Call with Dana & Lee, 40% done', 'C# [draft]', 'Ü note.md'])
 def test_a_source_page_in_the_index_gives_the_note_it_stands_for(brain, name):
     """The page has only the note's title and links, so it is worded better than the note and says less."""
     path = note(name, '# Harbor kiosk registration\n\nThe number is 555.', '2026-11-01T09:00:00+05:00', 1_000_000)
@@ -138,25 +143,30 @@ def test_a_source_page_in_the_index_gives_the_note_it_stands_for(brain, name):
     assert [row['path'] for row in both] == [path, other]
     assert '555' in both[0]['snippet'] and both[0]['date'] == '2026-11-01T09:00:00+05:00'
     alone = search_function([other, page])('Harbor kiosk registration', '', 8)['results']
-    assert [row['path'] for row in alone] == [other, path] and 'updated_at' not in alone[1] and 'line' not in alone[1]
+    assert [row['path'] for row in alone] == [other, path] and alone[1]['date'] == '2026-11-01T09:00:00+05:00'
+    assert not alone[1]['snippet'] and not alone[1]['updated_at'], "the page's text and time are not the note's"
 
 
 def test_a_source_page_and_its_note_count_together_over_two_queries(brain):
     first = [note(f'n{i}', '# Bakery', '2026-11-02T09:00:00+05:00', 1_000_000 + i) for i in range(2)]
-    path = note('kiosk', '# Harbor kiosk', '2026-11-01T09:00:00+05:00', 1_000_000)
+    path = note('kiosk', '# Harbor kiosk 555', '2026-11-01T09:00:00+05:00', 1_000_000)
     page = source_page(path, 'Harbor kiosk')
-    answer = search_function([first[0], page], [first[1], path])('kiosk ka number', 'english kiosk number', 8)
-    assert [row['path'] for row in answer['results']][0] == path
+    best = search_function([first[0], page], [first[1], path])('kiosk ka number', 'english kiosk number', 8)['results'][0]
+    assert best['path'] == path and '555' in best['snippet']
 
 
-def test_a_source_page_without_its_note_stays(brain):
+def test_a_source_page_is_kept_when_its_note_or_the_index_is_missing(brain):
     path = note('gone', '# Harbor kiosk', '2026-11-01T09:00:00+05:00', 1_000_000)
     page = source_page(path, 'Harbor kiosk')
-    (store.VAULT / path).unlink()
-    other = note('other', '# Harbor kiosk', '2026-11-01T09:00:00+05:00', 1_000_000)
-    written = note('written', f'Original: [[{other[:-3]}]]', '2026-11-01', 1_000_000, folder='02-Areas/AI-Memory/Wiki/Sources/')
-    answer = search_function([page, written, 'gone.md'])('Harbor', '', 8)
-    assert [row['path'] for row in answer['indexed'][0]['results']] == [page, written, 'gone.md']
+    search = lambda: [row['path'] for row in search_function([page])('Harbor kiosk', '', 1)['results']]
+    assert search()[0] == path
+    with sqlite3.connect(store.STATE / 'memory.db') as db:
+        db.execute('DELETE FROM entity WHERE file_path=?', (path,))
+        db.execute('INSERT INTO entity VALUES(NULL)')
+    db.close()
+    assert page in search()
+    (store.STATE / 'memory.db').write_bytes(b'not a database' * 100)
+    assert page in search()
 
 
 def date_of(path):

@@ -20,7 +20,7 @@ Measured on the installed service of that PC, with its usual programs open and 5
 
 ## A wiki page no longer takes the place of the note
 
-The wiki compiler writes a source page for every note it reads, with only the note's title and links. The index puts that page above the note, and with an hourly run that takes the newest notes first this happens within hours: on that PC the kept test fell from 43 of 50 notes to 38 in one day. A search now gives the note in place of its source page, and gives it once. The pages directly in `02-Areas/AI-Memory`, such as the list of project names, are no longer added as the newest note on a subject; the index still finds them. On a copy of the same index and with the same list: 42 of 50 instead of 38, and 24 in the first three instead of 20.
+The wiki compiler writes a source page for every note it reads, with only the note's title and links, and the index often puts that page above the note. On that PC the kept test found an expected note for 43 of the 50 questions on one day and for 38 on the next, after the hourly runs had added 56 such pages, newest notes first, and the list of project names had been saved. Newer notes on the same subjects are a part of that difference too. A search now gives the note in place of its source page. Such a result has no `snippet` when only the page was found: open the note. The pages anywhere under `02-Areas/AI-Memory`, such as the list of project names, are no longer added as the newest note on a subject; the index still finds them. On a copy of the same index, with the same questions: 42 of 50 instead of 38, and 24 in the first three instead of 20.
 
 The expected notes of a question about the present grow old. When a newer note is the right answer, add it to the list.
 
