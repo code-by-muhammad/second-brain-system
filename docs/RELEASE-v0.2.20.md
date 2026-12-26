@@ -20,7 +20,7 @@ Measured on the installed service of that PC, with its usual programs open and 5
 
 ## A wiki page no longer takes the place of the note
 
-The wiki compiler writes a source page for every note it reads, with only the note's title and links, and the index often puts that page above the note. On that PC the kept test found an expected note for 43 of the 50 questions on one day and for 38 on the next, after the hourly runs had added 56 such pages, newest notes first, and the list of project names had been saved. Newer notes on the same subjects are a part of that difference too. A search now gives the note in place of its source page. Such a result has no `snippet` when only the page was found: open the note. The pages anywhere under `02-Areas/AI-Memory`, such as the list of project names, are no longer added as the newest note on a subject; the index still finds them. On a copy of the same index, with the same questions: 42 of 50 instead of 38, and 24 in the first three instead of 20.
+The wiki compiler writes a source page for every note it reads, with only the note's title and links, and the index often puts that page above the note. On that PC the kept test found an expected note for 43 of the 50 questions on one day and for 38 on the next, after the hourly runs had added 56 such pages, newest notes first, and the list of project names had been saved. Newer notes on the same subjects are a part of that difference too. A search now gives the note, with its own title, in place of its source page. Such a result has no `snippet` when only the page was found: open the note. The page itself stays when the note is not in the index or no longer there. The pages anywhere under `02-Areas/AI-Memory`, such as the list of project names, are no longer added from the files as the newest or best worded note on a subject; the index still finds them, a few minutes after a change. On a copy of the same index, with the same questions: 42 of 50 instead of 38, and 24 in the first three instead of 20.
 
 The expected notes of a question about the present grow old. When a newer note is the right answer, add it to the list.
 
@@ -53,6 +53,14 @@ The queue followed the file names, so notes with a decision could wait for weeks
 - Next steps are plain list items. Nothing ever ticked the task boxes, so every task list counted them as open for ever.
 
 Earlier captures are not changed.
+
+## A start on macOS no longer fails now and then
+
+On macOS a framework Python, such as Homebrew's, runs under the name `python3.12` for some milliseconds and then replaces itself by its app image, named `Python`. The check that a process is ours knew only the second name. A start asks it four times a second, so now and then a start or a health command ended with `A selected runtime process uses an unqualified image name`, although the service was coming up. The check now knows both names, and it looks up to three times before it refuses, because launchd's own helper can also be caught in the moment in which it becomes the service.
+
+Measured on one Mac with a test service that launchd started 400 times with each version of the check: the old one refused in 149 starts, 1 in the first run of 200 and 148 in the second, the new one in none.
+
+`setup_device.py --check` now shows the last error line when the health command gives no answer.
 
 ## Upgrade
 
