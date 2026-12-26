@@ -109,14 +109,17 @@ def test_unreadable_candidate_is_not_treated_as_absence(mac_inventory, monkeypat
     assert closed == [77]
 
 
-@pytest.mark.parametrize('refusals',[1,3])
-def test_a_process_seen_in_the_middle_of_its_start_is_looked_at_again(mac_inventory, monkeypatch, refusals):
+@pytest.mark.parametrize(('refusals','seconds'),[(1,0),(1,2),(3,0)])
+def test_a_process_seen_in_the_middle_of_its_start_is_looked_at_again(mac_inventory, monkeypatch, refusals, seconds):
     """launchd's xpcproxy becomes the service: a read in that moment gives the old name with the new command line, or
     is denied. One such read ended a service start; a refusal that stays is still a refusal."""
     seen = []
+    clock = [100.0]
+    monkeypatch.setattr(processes, 'time', SimpleNamespace(monotonic=lambda: clock[0], sleep=lambda _: None))
 
     def roots():
         seen.append(1)
+        clock[0] += seconds  # A look can take this long on a busy Mac.
         if len(seen) <= refusals:
             raise processes.OwnershipError('unqualified image name')
         return []

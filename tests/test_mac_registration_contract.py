@@ -329,6 +329,26 @@ def test_successful_explicit_start_enables_then_bootstraps_then_kickstarts(monke
     assert calls==[['enable',ADDRESS],['bootstrap',DOMAIN,str(registration.path)],['kickstart',ADDRESS]]
 
 
+@pytest.mark.parametrize('lasting',[False,True])
+def test_a_job_that_launchd_is_still_starting_is_looked_at_again(monkeypatch,lasting):
+    """Measured on macOS 27: for some milliseconds launchd gives the state xpcproxy, or running with a command line
+    that cannot be read. Both end one inspection with a refusal."""
+    ready={'file_present':True,'enabled':True,'loaded':True,'running':True}
+    clock=[100.0]
+    states=[dict(ready,loaded=False,running=False),dict(ready,loaded=False,running=False),'starting',dict(ready,running=False),'starting',ready]
+    registration,calls=fake_registration(monkeypatch,[])
+    monkeypatch.setattr(native,'time',SimpleNamespace(monotonic=lambda:clock[0],sleep=lambda seconds:clock.__setitem__(0,clock[0]+seconds)))
+    def inspect():
+        value=states.pop(0) if not lasting or len(states)>4 else 'starting'
+        if value=='starting':raise native.RegistrationError('ownership is unavailable')
+        return value
+    registration.inspect=inspect
+    if lasting:
+        with pytest.raises(native.RegistrationError,match='ownership is unavailable'):registration.start()
+        assert 130<=clock[0]<=131 and calls==[['enable',ADDRESS],['bootstrap',DOMAIN,str(registration.path)]]
+    else:assert registration.start()==ready and states==[]
+
+
 @pytest.mark.skipif(os.name=='nt',reason='Actual POSIX nofollow/owned-file/fsync contract')
 @pytest.mark.parametrize('disappear',[False,True])
 def test_native_install_cas_success_and_postreplace_disappearance(tmp_path,monkeypatch,disappear):

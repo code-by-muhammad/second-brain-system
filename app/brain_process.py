@@ -550,7 +550,7 @@ def _mac_listeners():
     deadline = time.monotonic()+1.5
     unverified = False
     for attempt in range(3):
-        if attempt and time.monotonic() >= deadline:
+        if attempt > 1 and time.monotonic() >= deadline:
             break
         changed = None
         unreadable = False
@@ -578,7 +578,8 @@ def _mac_listeners():
                     raise OwnershipError('Port has multiple, foreign or unverified listeners; no credentials sent.')
                 unverified = bool(first) and not result
             # Includes G=1/S=0, G=0/S=1, and a changing global table.
-        if attempt == 2 or time.monotonic() >= deadline:
+        # A busy Mac can need all of that time for one look; there is always a second one.
+        if attempt == 2 or attempt and time.monotonic() >= deadline:
             break
         time.sleep(.02)
     if changed:

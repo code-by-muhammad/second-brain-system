@@ -316,6 +316,16 @@ class MacRegistration:
             if time.monotonic()>=deadline:raise RegistrationError('Native job did not reach verified disabled absence.')
             time.sleep(.25)
 
+    def _inspect_starting(self,deadline):
+        """launchd reports the process while it is still its own xpcproxy, which cannot be proven ours yet: look again."""
+        limit=time.monotonic()+30
+        if deadline is not None:limit=min(limit,deadline)
+        while True:
+            try:return self.inspect(deadline=deadline) if deadline is not None else self.inspect()
+            except RegistrationError:
+                if time.monotonic()>=limit:raise
+                time.sleep(.25)
+
     def start(self,*,explicit=True,deadline=None):
         value=self.inspect(deadline=deadline) if deadline is not None else self.inspect()
         if not value['file_present']:raise RegistrationError('Install the exact native definition before start.')
@@ -323,13 +333,13 @@ class MacRegistration:
         if explicit:value=self._set_enabled(True,deadline=deadline)
         if not value['loaded']:
             _startup_command(['bootstrap',self.domain,str(self.path)],deadline)
-            value=self.inspect(deadline=deadline) if deadline is not None else self.inspect()
+            value=self._inspect_starting(deadline)
             if not value['loaded']:raise RegistrationError('Native bootstrap was not verified.')
         if not value['running']:_startup_command(['kickstart',self.domain+'/'+self.label],deadline)
         wait_deadline=time.monotonic()+30
         if deadline is not None:wait_deadline=min(wait_deadline,deadline)
         while True:
-            value=self.inspect(deadline=deadline) if deadline is not None else self.inspect()
+            value=self._inspect_starting(deadline)
             if value['running']:return value
             if time.monotonic()>=wait_deadline:raise RegistrationError('Native exact supervisor did not start.')
             time.sleep(.25)
