@@ -107,7 +107,7 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
             compact.append({'path':path,'title':hit.get('title'),'score':hit.get('score'),
                             'updated_at':hit.get('updated_at'),
                             'snippet':(hit.get('matched_chunk') or hit.get('content') or '')[:950]})
-        results.append({'query':q,'results':compact,'has_more':hits.get('has_more',False)})
+        results.append({'query':q,'results':await anyio.to_thread.run_sync(store.as_notes,compact),'has_more':hits.get('has_more',False)})
     fused={}
     for arm in results:
         for rank,hit in enumerate(arm['results'],1):
@@ -121,8 +121,9 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
     # fill what the index left open.
     kept={hit['path'] for hit in ranked}
     combined={hit['path']:hit for pair in zip_longest(ranked,[hit for hit in fresh.added if hit['path'] not in kept]) for hit in pair if hit}
-    for hit in fresh:
-        if len(combined)<limit:combined.setdefault(hit['path'],hit)
+    if len(combined)<limit:
+        for hit in await anyio.to_thread.run_sync(store.as_notes,fresh):
+            if len(combined)<limit:combined.setdefault(hit['path'],hit)
     later=await anyio.to_thread.run_sync(store.replacements,list(combined))
     combined=[{'fusion_score':0,**fused.get(path,hit),'date':fresh.dates.get(path),**later.get(path,{})} for path,hit in combined.items()]
     return {'results':combined,'indexed':results,'fresh_file_matches':fresh,'fresh_file_scope':getattr(fresh,'scope',{'status':'unknown'}),

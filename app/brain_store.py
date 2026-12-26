@@ -390,7 +390,27 @@ _KEPT = {}
 def _facts(info):return info.st_mode,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns
 _WIKI = '02-areas/ai-memory/wiki/'
 # These pages name many subjects or carry the time they were compiled, so they are never the newest note on one.
-def _listed(rel):return rel.casefold().startswith(('05-daily/','maps/',_WIKI))
+def _listed(rel):return rel.casefold().startswith(('05-daily/','maps/','02-areas/ai-memory/'))
+
+def as_notes(rows):
+    """Search rows in which a source page of the wiki gives its place to the note it stands for. Such a page has only the
+    note's title and links, so the index puts it above the note. When both are there, the note's own row is kept."""
+    found={}
+    for row in rows:
+        rel=row['path'];note=None
+        if rel.casefold().startswith(_WIKI+'sources/'):
+            try:
+                # note_link writes a path with a character that a link cannot have as text.
+                link=re.search(r'^Original: (\[\[.+\]\]|Source path: (`+) ?(.+?) ?\2)$',_plain(_note_bytes(safe_path(rel))),re.M)
+                path=_read_reference(link[3] or link[1]) if link else None
+                # The compiler names the page after the path of its note.
+                if path and path.is_file() and digest(path.relative_to(VAULT).as_posix().encode())[:16]==Path(rel).stem:
+                    note=path.relative_to(VAULT).as_posix()
+            except (OSError,ValueError,UnicodeError):pass
+        if not note:found[rel]=row
+        elif note not in found:found[note]={**{key:value for key,value in row.items() if key not in ('line','updated_at')},'path':note}
+    return list(found.values())
+
 # Words that ask about the present or carry no subject.
 _ASK = set('the and for with was were where what which how does this that from about built project of to in on is a an it or at by be do my we are '
            'status current currently latest update updates updated recent newest now today progress state done'.split())

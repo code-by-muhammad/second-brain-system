@@ -14,6 +14,7 @@ import pytest
 
 import brain_settings as cfg
 import brain_store as store
+import brain_wiki as wiki
 
 SERVER = Path(__file__).resolve().parents[1] / 'app' / 'brain_server.py'
 INBOX = '00-Inbox/AI-Captures/'
@@ -115,7 +116,47 @@ def test_pages_that_list_every_subject_are_not_the_newest_on_one(brain):
     note('Index', '- Harbor kiosk', '2026-12-22', 2_000_001, folder='02-Areas/AI-Memory/Wiki/')
     note('Harbor', '# Harbor kiosk\n\nSource date: 2026-09-01', '2026-12-22', 2_000_002, folder='02-Areas/AI-Memory/Wiki/Sources/')
     note('AI-Context', '- Harbor kiosk went live', '2026-12-22', 2_000_003, folder='Maps/')
+    note('Project-Names', '- Harbor kiosk: harbor', '2026-12-22', 2_000_004, folder='02-Areas/AI-Memory/')
     assert newest('Harbor kiosk') == [subject]
+
+
+def source_page(path, title):
+    """The page the wiki compiler writes for a note, in the compiler's own words."""
+    target, text, _ = wiki._source_note({'path': path, 'title': title, 'date': '2026-11-01', 'sha256': '0' * 64}, [])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding='utf-8')
+    return target.relative_to(store.VAULT).as_posix()
+
+
+@pytest.mark.parametrize('name', ['old', '2026-11-01 Call with Dana & Lee, 40% done', 'C# [draft]'])
+def test_a_source_page_in_the_index_gives_the_note_it_stands_for(brain, name):
+    """The page has only the note's title and links, so it is worded better than the note and says less."""
+    path = note(name, '# Harbor kiosk registration\n\nThe number is 555.', '2026-11-01T09:00:00+05:00', 1_000_000)
+    other = note('other', '# Bakery', '2026-11-02T09:00:00+05:00', 1_000_001)
+    page = source_page(path, 'Harbor kiosk registration')
+    both = search_function([page, other, path])('Harbor kiosk registration', '', 8)['results']
+    assert [row['path'] for row in both] == [path, other]
+    assert '555' in both[0]['snippet'] and both[0]['date'] == '2026-11-01T09:00:00+05:00'
+    alone = search_function([other, page])('Harbor kiosk registration', '', 8)['results']
+    assert [row['path'] for row in alone] == [other, path] and 'updated_at' not in alone[1] and 'line' not in alone[1]
+
+
+def test_a_source_page_and_its_note_count_together_over_two_queries(brain):
+    first = [note(f'n{i}', '# Bakery', '2026-11-02T09:00:00+05:00', 1_000_000 + i) for i in range(2)]
+    path = note('kiosk', '# Harbor kiosk', '2026-11-01T09:00:00+05:00', 1_000_000)
+    page = source_page(path, 'Harbor kiosk')
+    answer = search_function([first[0], page], [first[1], path])('kiosk ka number', 'english kiosk number', 8)
+    assert [row['path'] for row in answer['results']][0] == path
+
+
+def test_a_source_page_without_its_note_stays(brain):
+    path = note('gone', '# Harbor kiosk', '2026-11-01T09:00:00+05:00', 1_000_000)
+    page = source_page(path, 'Harbor kiosk')
+    (store.VAULT / path).unlink()
+    other = note('other', '# Harbor kiosk', '2026-11-01T09:00:00+05:00', 1_000_000)
+    written = note('written', f'Original: [[{other[:-3]}]]', '2026-11-01', 1_000_000, folder='02-Areas/AI-Memory/Wiki/Sources/')
+    answer = search_function([page, written, 'gone.md'])('Harbor', '', 8)
+    assert [row['path'] for row in answer['indexed'][0]['results']] == [page, written, 'gone.md']
 
 
 def date_of(path):

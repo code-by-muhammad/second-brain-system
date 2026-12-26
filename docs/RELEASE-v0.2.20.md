@@ -18,6 +18,12 @@ Measured on the installed service of that PC, with its usual programs open and 5
 
 `brain_cli.py eval` asks the running service the questions in `state/search-questions.json` and reports how many expected notes came back, how many in the first three, and the median and slowest time. The list stays on the device. Run it before and after a change to search.
 
+## A wiki page no longer takes the place of the note
+
+The wiki compiler writes a source page for every note it reads, with only the note's title and links. The index puts that page above the note, and with an hourly run that takes the newest notes first this happens within hours: on that PC the kept test fell from 43 of 50 notes to 38 in one day. A search now gives the note in place of its source page, and gives it once. The pages directly in `02-Areas/AI-Memory`, such as the list of project names, are no longer added as the newest note on a subject; the index still finds them. On a copy of the same index and with the same list: 42 of 50 instead of 38, and 24 in the first three instead of 20.
+
+The expected notes of a question about the present grow old. When a newer note is the right answer, add it to the list.
+
 ## More kinds of credentials are refused
 
 A capture, a derived page and a synchronized file are now also refused for the keys of about twenty more services, signed tokens (JWT), a password inside an address such as `scheme://user:password@host`, and quoted or short passwords after their label. On 11,966 real files the wider filter refused no file that the old one accepted. It is still a pattern filter: it lowers the risk and does not prove that a file has no secret.
