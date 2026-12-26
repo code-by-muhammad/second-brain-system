@@ -179,25 +179,29 @@ def main():
     add('PASS' if device and vault.is_dir() and not nested else 'FAIL', 'vault folder', f'{vault} (must exist, outside the runtime)')
 
     health = {}
+    silence = 'health command gave no result'
     if args.no_service:
         add('SKIP', 'service health', 'the service was not installed on purpose')
     elif device and python.is_file():
         try:
             done = subprocess.run([str(python), str(root / 'app/brain_cli.py'), 'health'], capture_output=True,
-                                  text=True, timeout=120, stdin=subprocess.DEVNULL, check=False,
+                                  encoding='utf-8', errors='replace', timeout=120, stdin=subprocess.DEVNULL, check=False,
                                   env={k: v for k, v in os.environ.items() if not k.startswith(('BRAIN_', 'BASIC_MEMORY_'))})
             answer = json.loads(done.stdout)
             if isinstance(answer, dict) and (done.returncode == 0 or answer.get('status') == 'blocked'):
                 health = answer
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            health = {}
+        except ValueError:
+            # A failed command has its reason in the last line it wrote.
+            silence += ''.join(': ' + line[:300] for line in (done.stderr or '').strip().splitlines()[-1:])
+        except (OSError, subprocess.TimeoutExpired) as error:
+            silence += ': ' + type(error).__name__
     running = health.get('status') == 'running' and health.get('version') == device.get('version')
     if not args.no_service:
         if health.get('status') == 'blocked':
             add('FAIL', 'service health', f"{health.get('reason', 'blocked')}. {health.get('guidance', '')}")
         else:
             add('PASS' if running else 'FAIL', 'service health',
-                f"status {health.get('status')}, version {health.get('version')}" if health else 'health command gave no result')
+                f"status {health.get('status')}, version {health.get('version')}" if health else silence)
     if health and health.get('status') != 'blocked':
         add('PASS' if health.get('vault_exists') and health.get('database_exists') else 'FAIL', 'vault and index',
             f"vault {health.get('vault_exists')}, index {health.get('database_exists')}")
