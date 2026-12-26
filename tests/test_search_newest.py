@@ -30,7 +30,7 @@ def search_function(indexed, english=()):
     async def search_notes(**request):
         paths = english if request['query'].startswith('english') else indexed
         return {'results': [{'file_path': path, 'title': path, 'score': 1.0, 'content': (store.VAULT / path).read_text(encoding='utf-8')
-                             if (store.VAULT / path).exists() else ''} for path in paths][:request['page_size']]}
+                             if (store.VAULT / path).exists() else ''} if isinstance(path, str) else path for path in paths][:request['page_size']]}
 
     scope = {'store': store, 'json': json, 'search_notes': search_notes, 'zip_longest': zip_longest, 'anyio': anyio,
              'cfg': cfg, 'brain_process': SimpleNamespace(start_read_ahead=lambda path: None)}
@@ -127,8 +127,8 @@ def source_page(path, title):
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding='utf-8')
     with sqlite3.connect(store.STATE / 'memory.db') as db:
-        db.execute('CREATE TABLE IF NOT EXISTS entity(file_path TEXT)')
-        db.executemany('INSERT INTO entity VALUES(?)', [(p.relative_to(store.VAULT).as_posix(),) for p in store.VAULT.rglob('*') if p.is_file()])
+        db.execute('CREATE TABLE IF NOT EXISTS entity(file_path TEXT, title TEXT)')
+        db.executemany('INSERT INTO entity VALUES(?, ?)', [(p.relative_to(store.VAULT).as_posix(), 'Title of ' + p.stem) for p in store.VAULT.rglob('*') if p.is_file()])
     db.close()
     return target.relative_to(store.VAULT).as_posix()
 
@@ -145,6 +145,7 @@ def test_a_source_page_in_the_index_gives_the_note_it_stands_for(brain, name):
     alone = search_function([other, page])('Harbor kiosk registration', '', 8)['results']
     assert [row['path'] for row in alone] == [other, path] and alone[1]['date'] == '2026-11-01T09:00:00+05:00'
     assert not alone[1]['snippet'] and not alone[1]['updated_at'], "the page's text and time are not the note's"
+    assert alone[1]['title'] == f'Title of {name}', "the page's own title is the code in its file name"
 
 
 def test_a_source_page_and_its_note_count_together_over_two_queries(brain):
@@ -153,6 +154,29 @@ def test_a_source_page_and_its_note_count_together_over_two_queries(brain):
     page = source_page(path, 'Harbor kiosk')
     best = search_function([first[0], page], [first[1], path])('kiosk ka number', 'english kiosk number', 8)['results'][0]
     assert best['path'] == path and '555' in best['snippet']
+    bare = {'file_path': path, 'title': 'Kiosk', 'score': 1.0, 'content': None, 'updated_at': '2026-11-01'}
+    best = search_function([bare], [page])('kiosk ka number', 'english kiosk number', 8)['results'][0]
+    assert best['path'] == path and best['updated_at'] == '2026-11-01', 'the page says less than any hit on the note'
+
+
+def test_only_the_page_of_a_note_that_is_still_there_gives_its_place(brain):
+    path = note('kiosk', '# Harbor kiosk', '2026-11-01T09:00:00+05:00', 1_000_000)
+    code = Path(source_page(path, 'Harbor kiosk')).stem
+    own = note(f'copy-{code}', '# Bakery', '2026-11-01T09:00:00+05:00', 1_000_000, folder='02-Areas/AI-Memory/Wiki/Sources/Archived/')
+    page = source_page(path, 'Harbor kiosk')
+    search = lambda hit: search_function([hit])('unrelated', '', 1)['results'][0]['path']
+    assert search(page) == path and search(own) == own
+    (store.VAULT / path).unlink()
+    assert search(page) == page, 'the index still lists a note for some minutes after it is gone'
+
+
+def test_the_files_that_fill_the_answer_are_not_a_page_and_its_note(brain):
+    note('Zebracorn ledger summary', '# Zebracorn ledger overview', '', 1_000_002)
+    path = note('plain', '# Zebracorn ledger\n\nZebracorn ledger detail', '', 1_000_000)
+    other = note('other', '# Bakery', '2026-11-02T09:00:00+05:00', 1_000_001)
+    page = source_page(path, 'Zebracorn ledger')
+    paths = [row['path'] for row in search_function([other])('Zebracorn ledger', '', 8)['results']]
+    assert path in paths and page not in paths
 
 
 def test_a_source_page_is_kept_when_its_note_or_the_index_is_missing(brain):
@@ -162,7 +186,7 @@ def test_a_source_page_is_kept_when_its_note_or_the_index_is_missing(brain):
     assert search()[0] == path
     with sqlite3.connect(store.STATE / 'memory.db') as db:
         db.execute('DELETE FROM entity WHERE file_path=?', (path,))
-        db.execute('INSERT INTO entity VALUES(NULL)')
+        db.execute('INSERT INTO entity VALUES(NULL, NULL)')
     db.close()
     assert page in search()
     (store.STATE / 'memory.db').write_bytes(b'not a database' * 100)

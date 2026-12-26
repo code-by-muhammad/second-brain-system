@@ -265,16 +265,16 @@ def project_names():
 
 
 def source_notes():
-    """For every source page of the wiki in the index, the note it stands for. Such a page has only the note's title and
-    links, and the compiler names it after the path of the note, so no page has to be opened."""
+    """For every source page of the wiki in the index, the path and title of the note it stands for. Such a page has only
+    the note's title and links, and the compiler names it after the path of the note, so no page has to be opened."""
     import sqlite3
     from contextlib import closing
     try:
         with closing(sqlite3.connect((STATE/'memory.db').resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as index:
-            paths=[path for path, in index.execute('SELECT file_path FROM entity') if isinstance(path,str)]
+            rows=[row for row in index.execute('SELECT file_path,title FROM entity') if isinstance(row[0],str)]
     except sqlite3.Error:return {}  # The results stay correct without it, with the pages in them.
-    notes={digest(path.encode())[:16]:path for path in paths}
-    return {path:notes[path[-19:-3]] for path in paths if path.casefold().startswith(_WIKI+'sources/') and path[-19:-3] in notes}
+    notes={f'{_WIKI}sources/{digest(row[0].encode())[:16]}.md':row for row in rows}
+    return {path:notes[path.casefold()] for path,_ in rows if path.casefold() in notes}
 
 
 def replacements(paths):
