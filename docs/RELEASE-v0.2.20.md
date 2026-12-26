@@ -56,11 +56,11 @@ Earlier captures are not changed.
 
 ## A start on macOS no longer fails now and then
 
-On macOS a framework Python, such as Homebrew's, runs under the name `python3.12` for some milliseconds and then replaces itself by its app image, named `Python`. The check that a process is ours knew only the second name. A start asks it four times a second, so now and then a start or a health command ended with `A selected runtime process uses an unqualified image name`, although the service was coming up. The check now knows both names, and it looks up to three times before it refuses, because launchd's own helper can also be caught in the moment in which it becomes the service.
+A new process on macOS changes its shape for some milliseconds: first it is launchd's helper `xpcproxy`, then `python3.12`, and a framework Python, such as Homebrew's, then replaces itself by its app image, named `Python`. A start checks that the process is ours. It took one look in that time as final, so now and then it ended, for example with `A selected runtime process uses an unqualified image name`, although the service was coming up. The check now knows both names of the interpreter, and a start looks again until its time is over. The check of the listener, which every request uses too, looks at least twice. A stop still refuses at the first look and can be repeated.
 
-Measured on one Mac with a test service that launchd started 400 times with each version of the check: the old one refused in 149 starts, 1 in the first run of 200 and 148 in the second, the new one in none.
+Measured on one Mac on the process check alone, with a test service that launchd started 400 times for each version: the old check refused in 149 starts, 1 in the first run of 200 and 148 in the second, the new one in none.
 
-`setup_device.py --check` now shows the last error line when the health command gives no answer.
+The check after a setup now shows the last error line when the health command gives no answer.
 
 ## Upgrade
 
