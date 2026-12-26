@@ -121,7 +121,7 @@ def test_a_process_seen_in_the_middle_of_its_start_is_looked_at_again(mac_invent
         seen.append(1)
         clock[0] += seconds  # A look can take this long on a busy Mac.
         if len(seen) <= refusals:
-            raise processes.OwnershipError('unqualified image name')
+            raise processes.ProcessUnsettled('unqualified image name')
         return []
     monkeypatch.setattr(processes, 'roots', roots)
     if refusals == 1:
@@ -130,6 +130,18 @@ def test_a_process_seen_in_the_middle_of_its_start_is_looked_at_again(mac_invent
         with pytest.raises(processes.OwnershipError, match='unqualified image name'):
             processes._listeners()
         assert len(seen) == 3
+
+
+def test_a_lasting_refusal_of_the_process_list_is_final_at_the_first_look(mac_inventory, monkeypatch):
+    seen = []
+
+    def roots():
+        seen.append(1)
+        raise processes.OwnershipError('Process inventory exceeds its safety bound.')
+    monkeypatch.setattr(processes, 'roots', roots)
+    with pytest.raises(processes.OwnershipError, match='safety bound'):
+        processes._listeners()
+    assert seen == [1]
 
 
 def test_starting_server_does_not_compete_for_or_probe_its_port(mac_inventory, monkeypatch):

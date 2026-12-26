@@ -30,6 +30,10 @@ class OwnershipError(RuntimeError): pass
 class _MacInventoryChanged(OwnershipError): pass
 
 
+class ProcessUnsettled(OwnershipError):
+    """A process that could not be read, as in the middle of its start; the next look can settle it."""
+
+
 def _path(value): return os.path.normcase(str(Path(value).resolve()))
 
 
@@ -361,7 +365,7 @@ def inspect(pid,*,required=False):
     except psutil.NoSuchProcess:return None
     except (psutil.AccessDenied,psutil.ZombieProcess) as error:
         if sys.platform=='linux' and _linux_lifetime(pid) is None:return None
-        raise OwnershipError('Runtime process metadata could not be verified.') from error
+        raise ProcessUnsettled('Runtime process metadata could not be verified.') from error
     finally:
         for parent in parents:parent.close()
         if handle is not None:api.CloseHandle(handle)
@@ -396,14 +400,14 @@ def roots():
                 # being owned. Only a selected executable merits deeper proof.
                 try:executable=_path(psutil.Process(process.pid).exe())
                 except psutil.NoSuchProcess:continue
-                except psutil.Error:raise OwnershipError('Exact runtime candidate executable is unreadable.') from None
+                except psutil.Error:raise ProcessUnsettled('Exact runtime candidate executable is unreadable.') from None
                 launchers=_launchers()
                 if executable not in set(launchers)|set(launchers.values())|_bm_paths():continue
             owned=inspect(process.pid)
             if owned is not None:
                 if not known_name:
                     owned.close()
-                    raise OwnershipError('A selected runtime process uses an unqualified image name; pending work is preserved, not empty.')
+                    raise ProcessUnsettled('A selected runtime process uses an unqualified image name; pending work is preserved, not empty.')
                 result.append(owned)
         return result
     except BaseException:
@@ -494,11 +498,7 @@ def _mac_socket_snapshot():
     result = []
     visited = {}
     try:
-        try:
-            owned = roots()
-        except OwnershipError as error:
-            # Also a process in the middle of its start: its old name with its new command line, or a denied read.
-            raise _MacInventoryChanged(str(error)) from error
+        owned = roots()
         servers = [process for process in owned if process.role == 'server']
         for process in owned:
             if process.role != 'server':
@@ -559,7 +559,7 @@ def _mac_listeners():
             first = inventory.read(cfg.PORT, timeout=5)
             result, _starting = _mac_socket_snapshot()
             again = inventory.read(cfg.PORT, timeout=5)
-        except _MacInventoryChanged as error:
+        except (_MacInventoryChanged, ProcessUnsettled) as error:
             changed = error
         except inventory.InventoryError:
             unreadable = True

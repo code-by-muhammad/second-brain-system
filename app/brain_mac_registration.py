@@ -19,6 +19,10 @@ class RegistrationError(RuntimeError):
     pass
 
 
+class _Starting(RegistrationError):
+    """launchd has not finished turning its helper process into ours."""
+
+
 class CommandTimeout(RegistrationError):
     pass
 
@@ -261,12 +265,14 @@ class MacRegistration:
             if not re.fullmatch(re.escape(self.domain)+r' \[[0-9]+\]',fields.get('domain','')):
                 raise RegistrationError('Native loaded GUI domain does not match this account.')
             state=fields.get('state')
+            if state=='xpcproxy':raise _Starting('Native service is still being started by launchd.')
             if state not in ('running','not running'):raise RegistrationError('Native loaded state is unknown.')
             pid=fields.get('pid')
             if state=='running':
                 if not pid or not pid.isdigit() or not 0<int(pid)<=0x7fffffff:raise RegistrationError('Native running service PID is unavailable.')
                 import brain_process as processes
                 try:owned=processes.inspect(int(pid),required=True)
+                except processes.ProcessUnsettled:raise _Starting('Native manager process ownership is unavailable.') from None
                 except processes.OwnershipError:raise RegistrationError('Native manager process ownership is unavailable.') from None
                 try:
                     if owned is None or owned.role!='supervisor':raise RegistrationError('Native manager PID is not the exact owned supervisor.')
@@ -275,7 +281,15 @@ class MacRegistration:
             elif pid is not None:raise RegistrationError('Native inactive service still reports a process.')
             return {'file_present':True,'loaded':True,'enabled':enabled,'running':state=='running',
                 'main_pid':int(pid) if pid else None,'arguments':argv}
-        value=observe()
+        # Measured: for about 30 ms after a start launchd reports its own xpcproxy, or a process that cannot be read yet.
+        # Only these two are looked at again, for at most 3 seconds; every other refusal is final.
+        limit=time.monotonic()+3
+        if deadline is not None:limit=min(limit,deadline)
+        while True:
+            try:value=observe();break
+            except _Starting:
+                if time.monotonic()+.1>=limit:raise
+                time.sleep(.1)
         if not value['loaded']:
             time.sleep(.25)
             if observe()!=value:raise RegistrationError('Native absence changed during recheck.')
@@ -316,16 +330,6 @@ class MacRegistration:
             if time.monotonic()>=deadline:raise RegistrationError('Native job did not reach verified disabled absence.')
             time.sleep(.25)
 
-    def _inspect_starting(self,deadline):
-        """launchd reports the process while it is still its own xpcproxy, which cannot be proven ours yet: look again."""
-        limit=time.monotonic()+30
-        if deadline is not None:limit=min(limit,deadline)
-        while True:
-            try:return self.inspect(deadline=deadline) if deadline is not None else self.inspect()
-            except RegistrationError:
-                if time.monotonic()>=limit:raise
-                time.sleep(.25)
-
     def start(self,*,explicit=True,deadline=None):
         value=self.inspect(deadline=deadline) if deadline is not None else self.inspect()
         if not value['file_present']:raise RegistrationError('Install the exact native definition before start.')
@@ -333,13 +337,13 @@ class MacRegistration:
         if explicit:value=self._set_enabled(True,deadline=deadline)
         if not value['loaded']:
             _startup_command(['bootstrap',self.domain,str(self.path)],deadline)
-            value=self._inspect_starting(deadline)
+            value=self.inspect(deadline=deadline) if deadline is not None else self.inspect()
             if not value['loaded']:raise RegistrationError('Native bootstrap was not verified.')
         if not value['running']:_startup_command(['kickstart',self.domain+'/'+self.label],deadline)
         wait_deadline=time.monotonic()+30
         if deadline is not None:wait_deadline=min(wait_deadline,deadline)
         while True:
-            value=self._inspect_starting(deadline)
+            value=self.inspect(deadline=deadline) if deadline is not None else self.inspect()
             if value['running']:return value
             if time.monotonic()>=wait_deadline:raise RegistrationError('Native exact supervisor did not start.')
             time.sleep(.25)
