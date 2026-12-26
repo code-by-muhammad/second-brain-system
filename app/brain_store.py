@@ -270,7 +270,7 @@ def source_notes():
     import sqlite3
     from contextlib import closing
     try:
-        with closing(sqlite3.connect((STATE/'memory.db').resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as index:
+        with closing(sqlite3.connect((STATE/'memory.db').as_uri()+'?mode=ro',uri=True,timeout=2)) as index:
             rows=[row for row in index.execute('SELECT file_path,title FROM entity') if all(isinstance(value,str) for value in row)]
     except sqlite3.Error:return {}  # The results stay correct without it, with the pages in them.
     notes={f'02-Areas/AI-Memory/Wiki/Sources/{digest(row[0].encode())[:16]}.md':row for row in rows}
@@ -283,7 +283,7 @@ def replacements(paths):
     from contextlib import closing
     paths=list(paths);found={}
     try:
-        with closing(sqlite3.connect((STATE/'memory.db').resolve().as_uri()+'?mode=ro',uri=True,timeout=2)) as index:
+        with closing(sqlite3.connect((STATE/'memory.db').as_uri()+'?mode=ro',uri=True,timeout=2)) as index:
             for path,kind,later in index.execute(
                     'SELECT old.file_path,link.relation_type,new.file_path FROM entity old JOIN relation link ON link.to_id=old.id '
                     "JOIN entity new ON new.id=link.from_id WHERE link.relation_type IN ('supersedes','closes') AND new.file_path LIKE '00-Inbox/AI-Captures/%' AND old.file_path IN ("

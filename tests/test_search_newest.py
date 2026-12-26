@@ -211,6 +211,12 @@ def test_a_source_page_is_kept_when_its_note_or_the_index_is_missing(brain):
     assert page in search()
     (store.STATE / 'memory.db').write_bytes(b'not a database' * 100)
     assert page in search()
+    (store.STATE / 'memory.db').unlink()
+    try:
+        (store.STATE / 'memory.db').symlink_to('memory.db')
+    except OSError:
+        pytest.skip('This account may not create links')
+    assert page in search(), 'a link that leads to itself'
 
 
 def date_of(path):
