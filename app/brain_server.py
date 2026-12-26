@@ -104,7 +104,7 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
         for hit in hits.get('results',[]):
             page=hit.get('file_path',''); path,title=page,hit.get('title')
             try: store.safe_path(page)
-            except ValueError: continue
+            except (ValueError,OSError): continue
             # The index lists a note for some minutes after it was moved or deleted; its page is then the better answer.
             try:
                 if page in notes and store.safe_path(notes[page][0]).is_file(): path,title=notes[page]

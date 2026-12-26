@@ -176,6 +176,19 @@ def test_only_the_page_of_a_note_that_is_still_there_gives_its_place(brain, monk
     assert search(page) == page, 'the index still lists a note for some minutes after it is gone'
 
 
+def test_a_hit_in_a_folder_that_may_not_be_opened_does_not_end_the_search(brain, monkeypatch):
+    closed = note('closed', '# Bakery', '2026-11-01T09:00:00+05:00', 1_000_000)
+    path = note('kiosk', '# Harbor kiosk', '2026-11-02T09:00:00+05:00', 1_000_001)
+    checked = store.safe_path
+
+    def safe_path(rel, *rest):
+        if rel == closed:
+            raise PermissionError('denied')
+        return checked(rel, *rest)
+    monkeypatch.setattr(store, 'safe_path', safe_path)
+    assert [row['path'] for row in search_function([closed, path])('Harbor kiosk', '', 1)['results']][0] == path
+
+
 def test_the_files_that_fill_the_answer_are_not_a_page_and_its_note(brain):
     note('Zebracorn ledger summary', '# Zebracorn ledger overview', '', 1_000_002)
     path = note('plain', '# Zebracorn ledger\n\nZebracorn ledger detail', '', 1_000_000)
