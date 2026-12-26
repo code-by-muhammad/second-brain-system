@@ -183,6 +183,7 @@ def main():
     if args.no_service:
         add('SKIP', 'service health', 'the service was not installed on purpose')
     elif device and python.is_file():
+        done = None
         try:
             done = subprocess.run([str(python), str(root / 'app/brain_cli.py'), 'health'], capture_output=True,
                                   encoding='utf-8', errors='replace', timeout=120, stdin=subprocess.DEVNULL, check=False,
@@ -191,10 +192,12 @@ def main():
             if isinstance(answer, dict) and (done.returncode == 0 or answer.get('status') == 'blocked'):
                 health = answer
         except ValueError:
-            # A failed command has its reason in the last line it wrote.
-            silence += ''.join(': ' + line[:300] for line in (done.stderr or '').strip().splitlines()[-1:])
+            pass
         except (OSError, subprocess.TimeoutExpired) as error:
             silence += ': ' + type(error).__name__
+        if done and not health:
+            # A failed command has its reason in the last line it wrote.
+            silence += ''.join(': ' + line[:300] for line in done.stderr.strip().splitlines()[-1:])
     running = health.get('status') == 'running' and health.get('version') == device.get('version')
     if not args.no_service:
         if health.get('status') == 'blocked':

@@ -270,10 +270,11 @@ def test_grok_acceptance_handshakes_through_the_real_launcher(acceptance,capfd):
         supervisor.wait(timeout=10)
 
 
-def test_a_health_command_without_an_answer_shows_its_last_error_line(acceptance,monkeypatch,capsys):
+@pytest.mark.parametrize('stdout',['','{"status": "running"}'])
+def test_a_health_command_without_an_answer_shows_its_last_error_line(acceptance,monkeypatch,capsys,stdout):
     check_setup,_,_,_,_,_=acceptance
     monkeypatch.setattr(check_setup,'probe_stdio',lambda *args:pytest.fail('no healthy service, no probe'))
-    monkeypatch.setattr(check_setup.subprocess,'run',lambda argv,**kwargs:SimpleNamespace(returncode=1,stdout='',
+    monkeypatch.setattr(check_setup.subprocess,'run',lambda argv,**kwargs:SimpleNamespace(returncode=1,stdout=stdout,
         stderr='Traceback (most recent call last):\n  File "x"\nbrain_process.OwnershipError: Socket inventory changed during inspection\n'))
     assert check_setup.main()==1
     assert 'health command gave no result: brain_process.OwnershipError: Socket inventory changed' in capsys.readouterr().out
