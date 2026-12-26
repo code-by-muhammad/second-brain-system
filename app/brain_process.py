@@ -385,7 +385,9 @@ def roots():
             if not exact_script and not index_args:continue
             if os.name!='nt' and not original_name and not exact_script:
                 if not any(_path(value) in _bm_paths() for value in index_args):continue
-            if sys.platform=='linux' and not known_name:
+            if not known_name:
+                # The file behind the interpreter's link gives the name, such as python3.12. A framework Python has it
+                # only for the first milliseconds, until it replaces itself by its app image.
                 launchers=_launchers()
                 selected_names={Path(value).name.lower() for value in set(launchers)|set(launchers.values())}
                 known_name=(process.info.get('name') or '').lower() in selected_names
@@ -492,7 +494,11 @@ def _mac_socket_snapshot():
     result = []
     visited = {}
     try:
-        owned = roots()
+        try:
+            owned = roots()
+        except OwnershipError as error:
+            # Also a process in the middle of its start: its old name with its new command line, or a denied read.
+            raise _MacInventoryChanged(str(error)) from error
         servers = [process for process in owned if process.role == 'server']
         for process in owned:
             if process.role != 'server':
@@ -546,15 +552,15 @@ def _mac_listeners():
     for attempt in range(3):
         if attempt and time.monotonic() >= deadline:
             break
-        changed = False
+        changed = None
         unreadable = False
         unverified = False
         try:
             first = inventory.read(cfg.PORT, timeout=5)
             result, _starting = _mac_socket_snapshot()
             again = inventory.read(cfg.PORT, timeout=5)
-        except _MacInventoryChanged:
-            changed = True
+        except _MacInventoryChanged as error:
+            changed = error
         except inventory.InventoryError:
             unreadable = True
         if unreadable:
@@ -575,6 +581,8 @@ def _mac_listeners():
         if attempt == 2 or time.monotonic() >= deadline:
             break
         time.sleep(.02)
+    if changed:
+        raise changed
     if unverified:
         raise OwnershipError('Configured IPv4 destination has no verified socket owner; no credentials sent.')
     raise OwnershipError('Socket inventory changed during inspection; no credentials sent.')
