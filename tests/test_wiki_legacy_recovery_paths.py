@@ -12,7 +12,8 @@ from test_wiki_remediation import explicit,fake_model
 def legacy_context(brain,monkeypatch):
     _,_,topic,result=existing_topic(brain);info=w.meta(topic.read_text(encoding='utf-8'));old=copy.deepcopy(info['wiki_claims'][0]);claims=[copy.deepcopy(old) for _ in range(20)]
     for index,claim in enumerate(claims): claim['text']+=f' Historical statement number {index}.'
-    claims[18]['owner_note']={'password':'synthetic_mock_value_1234567890'};info['wiki_claims']=claims
+    # Only the decoded screen sees this one: in JSON the line end is written as two characters.
+    claims[18]['owner_note']='password:\nsynthetic_mock_value_1234567890';info['wiki_claims']=claims
     topic.write_bytes(s.note_text(info,'# Synthetic pre-upgrade metadata.').encode());screen=w._screen_decoded_context
     monkeypatch.setattr(w,'_screen_decoded_context',lambda value,**kwargs:None);packet=w.prepare()
     assert packet['current_pages'][0]['claim_count']==20 and len(packet['current_pages'][0]['meta']['wiki_claims'])==12

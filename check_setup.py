@@ -144,7 +144,7 @@ def main():
     parser.add_argument('--root', default=str(Path.home() / '.local/share/second-brain'))
     parser.add_argument('--home', default=str(Path.home()))
     parser.add_argument('--clients', default='', help='Comma-separated: ' + ', '.join(CLIENTS))
-    parser.add_argument('--expect-version', help='For example 0.2.19')
+    parser.add_argument('--expect-version', help='For example 0.2.20')
     parser.add_argument('--release', help='Verified release checkout; compares the protocol block and skill with it')
     parser.add_argument('--no-hooks', action='store_true', help='The owner declined Claude Code hooks')
     parser.add_argument('--local-only', action='store_true', help='Notes must have no Git remote on this device')
@@ -179,25 +179,32 @@ def main():
     add('PASS' if device and vault.is_dir() and not nested else 'FAIL', 'vault folder', f'{vault} (must exist, outside the runtime)')
 
     health = {}
+    silence = 'health command gave no result'
     if args.no_service:
         add('SKIP', 'service health', 'the service was not installed on purpose')
     elif device and python.is_file():
+        done = None
         try:
             done = subprocess.run([str(python), str(root / 'app/brain_cli.py'), 'health'], capture_output=True,
-                                  text=True, timeout=120, stdin=subprocess.DEVNULL, check=False,
+                                  encoding='utf-8', errors='replace', timeout=120, stdin=subprocess.DEVNULL, check=False,
                                   env={k: v for k, v in os.environ.items() if not k.startswith(('BRAIN_', 'BASIC_MEMORY_'))})
             answer = json.loads(done.stdout)
             if isinstance(answer, dict) and (done.returncode == 0 or answer.get('status') == 'blocked'):
                 health = answer
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            health = {}
+        except ValueError:
+            pass
+        except (OSError, subprocess.TimeoutExpired) as error:
+            silence += ': ' + type(error).__name__
+        if done and not health:
+            # A failed command has its reason in the last line it wrote.
+            silence += ''.join(': ' + line[:300] for line in done.stderr.strip().splitlines()[-1:])
     running = health.get('status') == 'running' and health.get('version') == device.get('version')
     if not args.no_service:
         if health.get('status') == 'blocked':
             add('FAIL', 'service health', f"{health.get('reason', 'blocked')}. {health.get('guidance', '')}")
         else:
             add('PASS' if running else 'FAIL', 'service health',
-                f"status {health.get('status')}, version {health.get('version')}" if health else 'health command gave no result')
+                f"status {health.get('status')}, version {health.get('version')}" if health else silence)
     if health and health.get('status') != 'blocked':
         add('PASS' if health.get('vault_exists') and health.get('database_exists') else 'FAIL', 'vault and index',
             f"vault {health.get('vault_exists')}, index {health.get('database_exists')}")

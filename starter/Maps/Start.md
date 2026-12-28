@@ -12,7 +12,7 @@ Capture something in `00-Inbox`, then move it deliberately to the right home.
 | 05-Daily | Daily notes and weekly reviews |
 | 06-People | Source-backed contact notes; no guessed personal facts |
 | 07-Meetings | Curated meeting notes, grouped by a chosen project/client |
-| Attachments | Local images/PDFs; separate reviewed publication/backup |
+| Attachments | Pictures, PDF, sound and video, synchronized with the notes up to 20 MB each |
 | Maps | Navigation and index pages |
 | Templates | Eight reusable note formats |
 

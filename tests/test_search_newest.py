@@ -6,11 +6,16 @@ import json
 from itertools import zip_longest
 import os
 from pathlib import Path
+import sqlite3
 import time
+from types import SimpleNamespace
 
+import anyio
 import pytest
 
+import brain_settings as cfg
 import brain_store as store
+import brain_wiki as wiki
 
 SERVER = Path(__file__).resolve().parents[1] / 'app' / 'brain_server.py'
 INBOX = '00-Inbox/AI-Captures/'
@@ -25,9 +30,10 @@ def search_function(indexed, english=()):
     async def search_notes(**request):
         paths = english if request['query'].startswith('english') else indexed
         return {'results': [{'file_path': path, 'title': path, 'score': 1.0, 'content': (store.VAULT / path).read_text(encoding='utf-8')
-                             if (store.VAULT / path).exists() else ''} for path in paths][:request['page_size']]}
+                             if (store.VAULT / path).exists() else ''} if isinstance(path, str) else path for path in paths][:request['page_size']]}
 
-    scope = {'store': store, 'json': json, 'search_notes': search_notes, 'zip_longest': zip_longest}
+    scope = {'store': store, 'json': json, 'search_notes': search_notes, 'zip_longest': zip_longest, 'anyio': anyio,
+             'cfg': cfg, 'brain_process': SimpleNamespace(start_read_ahead=lambda path: None)}
     exec(compile(ast.Module([node], []), str(SERVER), 'exec'), scope)
     return lambda *args: asyncio.run(scope['brain_search'](*args))
 
@@ -111,7 +117,106 @@ def test_pages_that_list_every_subject_are_not_the_newest_on_one(brain):
     note('Index', '- Harbor kiosk', '2026-12-22', 2_000_001, folder='02-Areas/AI-Memory/Wiki/')
     note('Harbor', '# Harbor kiosk\n\nSource date: 2026-09-01', '2026-12-22', 2_000_002, folder='02-Areas/AI-Memory/Wiki/Sources/')
     note('AI-Context', '- Harbor kiosk went live', '2026-12-22', 2_000_003, folder='Maps/')
+    note('Project-Names', '- Harbor kiosk: harbor', '2026-12-22', 2_000_004, folder='02-Areas/AI-Memory/')
     assert newest('Harbor kiosk') == [subject]
+
+
+def source_page(path, title):
+    """The page the wiki compiler writes for a note, by the compiler's own function; the index then lists every note."""
+    target, text, _ = wiki._source_note({'path': path, 'title': title, 'date': '2026-11-01', 'sha256': '0' * 64}, [])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding='utf-8')
+    with sqlite3.connect(store.STATE / 'memory.db') as db:
+        db.execute('CREATE TABLE IF NOT EXISTS entity(file_path TEXT, title TEXT)')
+        db.executemany('INSERT INTO entity VALUES(?, ?)', [(p.relative_to(store.VAULT).as_posix(), 'Title of ' + p.stem) for p in store.VAULT.rglob('*') if p.is_file()])
+    db.close()
+    return target.relative_to(store.VAULT).as_posix()
+
+
+@pytest.mark.parametrize('name', ['old', '2026-11-01 Call with Dana & Lee, 40% done', 'C# [draft]', 'Ü note.md'])
+def test_a_source_page_in_the_index_gives_the_note_it_stands_for(brain, name):
+    """The page has only the note's title and links, so it is worded better than the note and says less."""
+    path = note(name, '# Harbor kiosk registration\n\nThe number is 555.', '2026-11-01T09:00:00+05:00', 1_000_000)
+    other = note('other', '# Bakery', '2026-11-02T09:00:00+05:00', 1_000_001)
+    page = source_page(path, 'Harbor kiosk registration')
+    both = search_function([page, other, path])('Harbor kiosk registration', '', 8)['results']
+    assert [row['path'] for row in both] == [path, other]
+    assert '555' in both[0]['snippet'] and both[0]['date'] == '2026-11-01T09:00:00+05:00'
+    alone = search_function([other, page])('Harbor kiosk registration', '', 8)['results']
+    assert [row['path'] for row in alone] == [other, path] and alone[1]['date'] == '2026-11-01T09:00:00+05:00'
+    assert not alone[1]['snippet'] and not alone[1]['updated_at'], "the page's text and time are not the note's"
+    assert alone[1]['title'] == f'Title of {name}', "the page's own title is the code in its file name"
+
+
+def test_a_source_page_and_its_note_count_together_over_two_queries(brain):
+    first = [note(f'n{i}', '# Bakery', '2026-11-02T09:00:00+05:00', 1_000_000 + i) for i in range(2)]
+    path = note('kiosk', '# Harbor kiosk 555', '2026-11-01T09:00:00+05:00', 1_000_000)
+    page = source_page(path, 'Harbor kiosk')
+    best = search_function([first[0], page], [first[1], path])('kiosk ka number', 'english kiosk number', 8)['results'][0]
+    assert best['path'] == path and '555' in best['snippet']
+    bare = {'file_path': path, 'title': 'Kiosk', 'score': 1.0, 'content': None, 'updated_at': '2026-11-01'}
+    best = search_function([bare], [page])('kiosk ka number', 'english kiosk number', 8)['results'][0]
+    assert best['path'] == path and best['updated_at'] == '2026-11-01', 'the page says less than any hit on the note'
+    best = search_function([page], [bare])('kiosk ka number', 'english kiosk number', 8)['results'][0]
+    assert best['path'] == path and best['updated_at'] == '2026-11-01'
+
+
+def test_only_the_page_of_a_note_that_is_still_there_gives_its_place(brain, monkeypatch):
+    path = note('kiosk', '# Harbor kiosk', '2026-11-01T09:00:00+05:00', 1_000_000)
+    code = Path(source_page(path, 'Harbor kiosk')).stem
+    own = note(f'copy-{code}', '# Bakery', '2026-11-01T09:00:00+05:00', 1_000_000, folder='02-Areas/AI-Memory/Wiki/Sources/Archived/')
+    page = source_page(path, 'Harbor kiosk')
+    search = lambda hit: search_function([hit])('unrelated', '', 1)['results'][0]['path']
+    assert search(page) == path and search(own) == own
+    refuse = store.safe_path
+    monkeypatch.setattr(store, 'safe_path', lambda rel, *rest: refuse('../x') if rel == path else refuse(rel, *rest))
+    assert search(page) == page, 'a note that may not be opened, such as a link, keeps its page'
+    monkeypatch.setattr(store, 'safe_path', refuse)
+    (store.VAULT / path).unlink()
+    assert search(page) == page, 'the index still lists a note for some minutes after it is gone'
+
+
+def test_a_hit_in_a_folder_that_may_not_be_opened_does_not_end_the_search(brain, monkeypatch):
+    closed = note('closed', '# Bakery', '2026-11-01T09:00:00+05:00', 1_000_000)
+    path = note('kiosk', '# Harbor kiosk', '2026-11-02T09:00:00+05:00', 1_000_001)
+    checked = store.safe_path
+
+    def safe_path(rel, *rest):
+        if rel == closed:
+            raise PermissionError('denied')
+        return checked(rel, *rest)
+    monkeypatch.setattr(store, 'safe_path', safe_path)
+    assert [row['path'] for row in search_function([closed, path])('Harbor kiosk', '', 1)['results']][0] == path
+
+
+def test_the_files_that_fill_the_answer_are_not_a_page_and_its_note(brain):
+    note('Zebracorn ledger summary', '# Zebracorn ledger overview', '', 1_000_002)
+    path = note('plain', '# Zebracorn ledger\n\nZebracorn ledger detail', '', 1_000_000)
+    other = note('other', '# Bakery', '2026-11-02T09:00:00+05:00', 1_000_001)
+    page = source_page(path, 'Zebracorn ledger')
+    paths = [row['path'] for row in search_function([other])('Zebracorn ledger', '', 8)['results']]
+    assert path in paths and page not in paths
+
+
+def test_a_source_page_is_kept_when_its_note_or_the_index_is_missing(brain):
+    path = note('gone', '# Harbor kiosk', '2026-11-01T09:00:00+05:00', 1_000_000)
+    page = source_page(path, 'Harbor kiosk')
+    search = lambda: [row['path'] for row in search_function([page])('Harbor kiosk', '', 1)['results']]
+    assert search()[0] == path
+    with sqlite3.connect(store.STATE / 'memory.db') as db:
+        db.execute('DELETE FROM entity WHERE file_path=?', (path,))
+        db.execute('INSERT INTO entity VALUES(NULL, NULL)')
+        db.execute('INSERT INTO entity VALUES(?, ?)', (path, b'damaged'))
+    db.close()
+    assert page in search()
+    (store.STATE / 'memory.db').write_bytes(b'not a database' * 100)
+    assert page in search()
+    (store.STATE / 'memory.db').unlink()
+    try:
+        (store.STATE / 'memory.db').symlink_to('memory.db')
+    except OSError:
+        pytest.skip('This account may not create links')
+    assert page in search(), 'a link that leads to itself'
 
 
 def date_of(path):

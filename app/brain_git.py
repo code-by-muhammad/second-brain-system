@@ -1,6 +1,7 @@
 """Serialize index/worktree changes; let captures proceed during Git network I/O."""
 import codecs
 import hashlib
+import html
 import io
 import json
 import os
@@ -21,6 +22,13 @@ from brain_markdown import bounded_file_bytes
 FOLDERS={'00-Inbox','01-Projects','02-Areas','03-Resources','04-Archive','05-Daily','06-People','07-Meetings','Maps','Templates'}
 MIN_GIT=(2,38)
 NOTE_CHARACTER_LIMIT=2_000_000
+# What Obsidian opens besides notes. The first group is text and is screened like a note.
+TEXT_FILES={'.base','.canvas','.svg'}
+MEDIA_FILES={'.avif','.bmp','.gif','.jpeg','.jpg','.png','.webp','.pdf','.flac','.m4a','.mp3','.ogg','.wav','.webm','.3gp','.mkv','.mov','.mp4','.ogv'}
+# For one file and for the new files of one pass together: a push that is cut off starts again from nothing, and every
+# version of a file stays in the history on every device. GitHub refuses a file over 100 MB.
+ATTACHMENT_BYTES=20_000_000
+NETWORK_SECONDS=240  # Less than the 300 seconds that an update waits for a pass to finish.
 TREE_PATH_BYTES_LIMIT=64*1024*1024
 ARCHIVE_BLOCK=65536
 ARCHIVE_BYTES_LIMIT=64*1024*1024
@@ -157,6 +165,51 @@ def _run_git(command,**kwargs):
         except OSError as exc:
             raise GitSyncError('Windows Git process containment could not be verified; local changes preserved. Inspect the local Windows process environment before retrying.') from exc
     return subprocess.run(command,**kwargs)
+
+def _screen_text_file(text):
+    """Refuse a credential in a canvas, a base or a drawing, also when the escapes of JSON or XML hide it."""
+    s.clean_text(text,NOTE_CHARACTER_LIMIT)
+    strings=[]
+    # A string without an end matches too, up to the end of the text: a failed match would be tried again at every quote.
+    for found in re.finditer(r'"[^"\\]*(?:\\.[^"\\]*)*(?:"|\\?\Z)',text,re.S):
+        try:strings.append(json.loads(found[0],strict=False))
+        except ValueError:pass
+    if any(s.SECRET.search(plain) for plain in ('\n'.join(strings),html.unescape(text))):raise ValueError('Possible credential detected.')
+
+def _attachment_refusal(vault,relative):
+    """Why a file that is not a note stays on this device; None when it can be synchronized."""
+    suffix=Path(relative).suffix.lower()
+    if relative.split('/')[0] not in FOLDERS|{'Attachments'}: return 'outside the shared folders'
+    if suffix not in TEXT_FILES|MEDIA_FILES: return 'file type'
+    if not _windows_note_path(relative): return 'name that Windows cannot use'
+    target=vault/relative
+    if any(p.is_symlink() or os.path.isjunction(p) for p in (target,*target.parents) if p!=vault and p.is_relative_to(vault)): return 'link'
+    try:
+        if not target.is_file(): return 'not a file'
+        if target.stat().st_size>(NOTE_CHARACTER_LIMIT if suffix in TEXT_FILES else ATTACHMENT_BYTES): return 'too large'
+        if suffix in TEXT_FILES: _screen_text_file(target.read_text(encoding='utf-8'))
+    except (OSError,UnicodeError): return 'could not be read'
+    except ValueError: return 'possible credential or invalid characters'
+
+def _keep_media_bytes(git,vault):
+    """Tell this clone that media files are binary: no line ending in them is changed, and two versions are never merged.
+
+    A PDF can look like text to Git. Git for Windows changes the line ends of text, and Git merges two texts line by line.
+    The clone's own attribute file counts before every .gitattributes and is not shared, so each device writes it."""
+    path=Path(git('rev-parse','--git-path','info/attributes').stdout.strip())
+    if not path.is_absolute():path=Path(vault)/path
+    if any(p.is_symlink() or os.path.isjunction(p) for p in (path,*path.parents)):raise GitSyncError('paused: linked Git attribute file requires review.')
+    old=path.read_bytes() if path.exists() else b''
+    lines=['*.'+''.join(f'[{c}{c.upper()}]' if c.isalpha() else c for c in suffix[1:])+' binary' for suffix in sorted(MEDIA_FILES)]
+    missing=[line for line in lines if line.encode() not in old.splitlines()]
+    if missing:
+        path.parent.mkdir(parents=True,exist_ok=True)
+        with path.open('ab') as stream:stream.write((b'' if not old or old.endswith(b'\n') else b'\n')+'\n'.join(missing).encode()+b'\n')
+
+def _only_line_ends_differ(target,entry):
+    """Whether an earlier checkout on this device, and nobody else, changed the file: its line ends are the only difference."""
+    raw=target.read_bytes();plain=raw.replace(b'\r\n',b'\n');oid=entry.split()[1]
+    return plain!=raw and hashlib.new('sha1' if len(oid)==40 else 'sha256',b'blob %d\0'%len(plain)+plain).hexdigest()==oid
 
 def _archive_path(relative):
     return bool(isinstance(relative,str) and _ARCHIVE.fullmatch(relative))
@@ -476,8 +529,8 @@ def sync(vault=None):
         return 'off: the notes folder is inside another Git repository and is never synchronized into it'
     def git(*args,check=True,input=None):
         try:
-            p=_run_git(['git','--literal-pathspecs','-C',str(vault),*args],input=input,
-                             capture_output=True,text=True,encoding='utf-8',timeout=90)
+            p=_run_git(['git','--literal-pathspecs','-C',str(vault),*args],input=input,capture_output=True,text=True,
+                       encoding='utf-8',timeout=NETWORK_SECONDS if args[0] in ('fetch','push') else 90)
         except subprocess.TimeoutExpired as exc:
             raise GitSyncError('Git '+args[0]+' timed out; local changes preserved. Retry when the service is available.') from exc
         except OSError as exc:
@@ -510,6 +563,12 @@ def sync(vault=None):
                 return ('paused: tracked Markdown path casing differs from disk: '+_note_locator(rel)+
                         ' -> '+_note_locator(actual)+'. Reconcile with an explicit Git rename and owner commit before syncing.')
 
+    left={}  # Files that are not notes and stay as they are on this device in this pass, with the reason.
+    def unshared():
+        """Local changes that stop a merge: all of them, except files in left that are new, or changed but of a kind that travels."""
+        return [row[3:] for row in git('status','--porcelain','-z','--untracked-files=all').stdout.split('\0')
+                if row and not (row[3:] in left and (row[:3]=='?? ' or row[:3]==' M ' and left[row[3:]] not in ('outside the shared folders','file type')))]
+
     def undo_owned_staging(owned):
         # A hook or external Git client may stage other files (or a new version of
         # the same file). Only remove entries still identical to our own snapshot.
@@ -519,9 +578,9 @@ def sync(vault=None):
             git('reset','--pathspec-from-file=-','--pathspec-file-nul',input=paths_input(unchanged))
 
     def validate_note(rel,text):
-        try: s.clean_text(text,NOTE_CHARACTER_LIMIT)
+        try: _screen_text_file(text) if Path(rel).suffix.lower() in TEXT_FILES else s.clean_text(text,NOTE_CHARACTER_LIMIT)
         except ValueError as exc:
-            reason='possible credential; redact before syncing' if s.SECRET.search(text) else 'invalid characters or note exceeds the allowed size'
+            reason='possible credential; redact before syncing' if s.SECRET.search(text) or 'credential' in str(exc) else 'invalid characters or note exceeds the allowed size'
             raise GitSyncError('Note '+_note_locator(rel)+' blocks sync: '+reason+'. Original preserved.') from exc
 
     s.STATE.mkdir(parents=True,exist_ok=True)
@@ -542,11 +601,27 @@ def sync(vault=None):
             origin=git('config','--get','remote.origin.url',check=False)
             if origin.returncode or not origin.stdout.strip():return local_only
             if staged_paths(): return 'paused: existing staged changes preserved'
+            _keep_media_bytes(git,vault)
             if pause:=casing_pause(check_windows=False): return pause
             candidates=git('ls-files','--modified','--others','--exclude-standard','-z').stdout.split('\0')
-            eligible=[]; archives={}
+            eligible=[]; archives={}; attachments=[]; room=None; known=()
             for rel in dict.fromkeys(candidates):
-                if not rel or rel.split('/')[0] not in FOLDERS or not rel.lower().endswith('.md'): continue
+                if not rel: continue
+                if rel.split('/')[0] not in FOLDERS or not rel.lower().endswith('.md'):
+                    reason=_attachment_refusal(vault,rel)
+                    if room is None:
+                        # No new file while an earlier push is still waiting, so a push that is too slow cannot grow.
+                        waiting=git('rev-list','--count','@{upstream}..HEAD',check=False).stdout.strip()
+                        room=ATTACHMENT_BYTES if waiting in ('','0') else 0
+                        # A file that another device has sent already never waits: untracked, it would stop every merge.
+                        known={*index_entries(),*git('ls-tree','-r','-z','--name-only','@{upstream}',check=False).stdout.split('\0')}
+                    if reason is None and rel not in known:
+                        size=(vault/rel).stat().st_size
+                        if size>room: reason='follows in a later pass'
+                        else: room-=size
+                    if reason is None: attachments.append(rel)
+                    else: left[rel]=reason
+                    continue
                 if not _windows_note_path(rel):
                     if rel in index_entries():
                         return ('paused: tracked Markdown edit uses a Windows-incompatible path: '+_note_locator(rel)+
@@ -569,6 +644,17 @@ def sync(vault=None):
                         raise GitSyncError('Note '+_note_locator(rel)+' cannot be read as UTF-8; original preserved.') from None
                     validate_note(rel,text)
                 eligible.append(rel)
+            sent={}
+            if media:=[rel for rel in attachments if Path(rel).suffix.lower() in MEDIA_FILES]:
+                # What Git would store against what the file holds: another filter (Git LFS, an encoding) may still change it.
+                stored,held=(git('hash-object',*option,'--stdin-paths',input=''.join(rel+'\n' for rel in media)).stdout.split() for option in ((),('--no-filters',)))
+                left.update((rel,'a Git setting would change its content') for rel,a,b in zip(media,stored,held,strict=True) if a!=b)
+                # Sent, the copy with other line ends would replace the good one on every device.
+                tracked=index_entries()
+                left.update((rel,'only its line ends differ from the shared file') for rel in media if rel in tracked and _only_line_ends_differ(vault/rel,tracked[rel]))
+                attachments=[rel for rel in attachments if rel not in left]
+                sent={rel:oid for rel,oid in zip(media,held) if rel not in left}
+            eligible+=attachments
             if eligible:
                 # NUL-delimited stdin avoids Windows' command-line size limit and
                 # preserves literal Unicode, spaces, brackets and newlines.
@@ -582,7 +668,11 @@ def sync(vault=None):
                             _archive_blob(vault,rel,owned[rel],archives[rel])
                         else:
                             if rel not in owned: raise GitSyncError('Note '+_note_locator(rel)+' blocks sync: staged note could not be verified locally. Original preserved.')
-                            validate_note(rel,_ordinary_blob(vault,rel,owned[rel]))
+                            if Path(rel).suffix.lower() not in MEDIA_FILES: validate_note(rel,_ordinary_blob(vault,rel,owned[rel]))
+                            elif not owned[rel].startswith('100') or owned[rel].split()[1]!=sent[rel]: raise GitSyncError('File '+_note_locator(rel)+' changed during sync; original preserved. The next pass takes it.')
+                    media=[rel for rel in sent if rel in owned]
+                    for rel,size in zip(media,git('cat-file','--batch-check=%(objectsize)',input=''.join(sent[rel]+'\n' for rel in media)).stdout.split() if media else (),strict=True):
+                        if int(size)>ATTACHMENT_BYTES: raise GitSyncError('File '+_note_locator(rel)+' grew over the limit during sync; original preserved.')
                     changed=staged_paths()
                     if changed-set(owned):
                         raise GitSyncError('Other staged changes arrived during sync; user staging preserved for review.')
@@ -593,8 +683,10 @@ def sync(vault=None):
                 except Exception:
                     undo_owned_staging(owned)
                     raise
-            if git('status','--porcelain','--untracked-files=all').stdout.strip():
-                return 'paused: other local changes or source deletions require review'
+            if waiting:=unshared():
+                return ('paused: other local changes or source deletions require review: '+_note_locator(waiting[0])+
+                        (' ('+left[waiting[0]]+')' if waiting[0] in left and (vault/waiting[0]).exists() else '')+
+                        (' and '+str(len(waiting)-1)+' more' if len(waiting)>1 else ''))
 
         git('fetch','origin')
         with FileLock(str(s.STATE/'writer.lock'),timeout=30):
@@ -603,8 +695,7 @@ def sync(vault=None):
             _require_no_grafts(git,vault)
             # Captures can arrive while fetch waits. Never merge over new files or
             # user staging; leave them for the next normal maintenance cycle.
-            if git('status','--porcelain','--untracked-files=all').stdout.strip():
-                return 'paused: local changes arrived during fetch; retry next cycle'
+            if unshared(): return 'paused: local changes arrived during fetch; retry next cycle'
             upstream_ref=git('rev-parse','--symbolic-full-name','@{upstream}').stdout.strip()
             if not upstream_ref.startswith('refs/remotes/origin/'):
                 raise GitSyncError('Configure an origin tracking branch before automatic synchronization; local changes preserved.')
@@ -613,12 +704,12 @@ def sync(vault=None):
             if behind and (invalid:=_incoming_note_path(vault,upstream)) is not None:
                 return _windows_path_pause(invalid) if not _windows_note_path(invalid) else _windows_checkout_pause(invalid)
             if ahead and behind:
-                result=git('merge-tree','--write-tree','HEAD',upstream,check=False)
+                result=git('merge-tree','--write-tree','--name-only','-z','HEAD',upstream,check=False)
                 if result.returncode==1:
-                    return 'paused: conflicting device edits; originals preserved for review'
+                    return 'paused: conflicting device edits; originals preserved for review: '+_note_locator(result.stdout.split('\0')[1])
                 if result.returncode:
                     raise GitSyncError('Git merge-tree preflight failed (exit '+str(result.returncode)+'); Git >= 2.38 is required. Inspect repository health; originals preserved.')
-                tree=result.stdout.splitlines()[0].strip()
+                tree=result.stdout.split('\0')[0].strip()
                 if (invalid:=_incoming_note_path(vault,tree)) is not None:
                     return _windows_path_pause(invalid) if not _windows_note_path(invalid) else _windows_checkout_pause(invalid)
                 expected_tree=tree
@@ -626,6 +717,9 @@ def sync(vault=None):
                 expected_tree=git('rev-parse',upstream+'^{tree}').stdout.strip()
             else:expected_tree=None
             if expected_tree:
+                # A changed file that stays here must not be in the way of the merge.
+                for rel in git('diff','--name-only','--no-renames','-z','HEAD',expected_tree).stdout.split('\0') if left else ():
+                    if rel in left:return 'paused: conflicting device edits; originals preserved for review: '+_note_locator(rel)+' ('+left[rel]+')'
                 pre_head=git('rev-parse','HEAD').stdout.strip()
                 intent={'format':1,'root':str(s.ROOT.resolve()),'vault':str(vault.resolve()),'branch':upstream_ref,
                         'upstream':upstream,'pre_head':pre_head,'expected_head':'' if ahead else upstream,
@@ -641,7 +735,7 @@ def sync(vault=None):
                 if (git('rev-parse',actual_head+'^{tree}').stdout.strip()!=expected_tree
                         or (not ahead and actual_head!=upstream)
                         or (ahead and parents!=[pre_head,upstream])
-                        or git('status','--porcelain','--untracked-files=all').stdout.strip()
+                        or unshared()
                         or git('rev-parse','--verify','-q','MERGE_HEAD',check=False).returncode==0):
                     raise GitSyncError('paused: checked-out merge differs from its screened result; durable Git review hold retained.')
                 if _read_hold(vault)!=held:raise GitSyncError('paused: Git checkout evidence changed; review required.')
@@ -652,4 +746,6 @@ def sync(vault=None):
         # Pin the verified commit; unrelated external commits made during network
         # waits cannot accidentally be pushed by this cycle.
         git('push','origin',head+':refs/heads/'+branch)
-        return 'synced'
+        if not left: return 'synced'
+        rel,reason=next(iter(left.items()))
+        return 'synced; '+str(len(left))+(' file stays' if len(left)==1 else ' files stay')+' on this device only: '+_note_locator(rel)+' ('+reason+')'

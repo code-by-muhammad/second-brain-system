@@ -13,6 +13,3 @@ desktop.ini
 .env.*
 .venv/
 __pycache__/
-# Attachments need their own reviewed publication/backup decision.
-Attachments/**
-!Attachments/.gitkeep

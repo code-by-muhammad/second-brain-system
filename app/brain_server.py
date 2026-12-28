@@ -1,6 +1,6 @@
 """Shared Basic Memory instance with a constrained file-write API."""
 from __future__ import annotations
-import asyncio, hashlib, hmac, json, os, sys
+import asyncio, functools, hashlib, hmac, json, os, sys
 from itertools import zip_longest
 from pathlib import Path
 import brain_settings as cfg
@@ -37,8 +37,10 @@ import brain_process
 # Read once, at start: reading it holds a copy of the supervisor's job handle, and a copy held while the supervisor
 # exits keeps the job's processes alive until it is closed. The limit and this process's membership cannot change.
 brain_process.SERVER_LIMIT=brain_process.memory_guard()['process_limit_bytes']
+brain_process.answer_at_normal_priority()
 from fastmcp.server.auth import TokenVerifier, AccessToken
 import brain_store as store
+import anyio
 
 class LocalTokenVerifier(TokenVerifier):
     def __init__(self):
@@ -64,16 +66,32 @@ mcp.disable(components={'tool','resource','template','prompt'})
 def brain_context() -> dict:
     """Read the shared policy and concise current context at the start of every session."""
     result={'policy':mcp.instructions,'vault':str(store.VAULT),'local_time':store.stamp(),'device_role':cfg.ROLE}
+    if notice:=store.sync_notice(): result['sync_notice']=notice
+    if names:=store.project_names(): result['project_names']=list(dict.fromkeys(names.values()))
     for key,path in [('context','Maps/AI-Context.md'),('profile','02-Areas/AI-Memory/Profile.md'),('wiki_index','02-Areas/AI-Memory/Wiki/Index.md')]:
         try: result[key]=store.read(path,max_lines=80)
         except FileNotFoundError: result[key]={'status':'not yet created'}
     return result
 
+def uncancelled(tool):
+    """Let a call that its client gave up on run to its end.
+
+    Cancelling a search inside its database step leaves a session that never finishes closing (SQLAlchemy 2.1.4 with
+    aiosqlite 0.22.1), and the cancellation is then delivered again on every turn of the event loop: one CPU core stays
+    busy until the server restarts, and every later search takes about three times as long."""
+    @functools.wraps(tool)
+    async def run(*args,**kwargs):
+        with anyio.CancelScope(shield=True):return await tool(*args,**kwargs)
+    return run
+
 @mcp.tool(annotations={'readOnlyHint':True,'openWorldHint':False})
+@uncancelled
 async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
     """Hybrid keyword/semantic search. Supply an English paraphrase for another language or script. Each result has the date its note gives, or null, and up to six more notes, mostly the newest on the subject, are added to the limit. Open source notes before making claims."""
     store.clean_text(query,1000); store.clean_text(english_query,1000)
     limit=max(1,min(limit,15)); results=[]
+    brain_process.start_read_ahead(cfg.STATE/'memory.db')
+    notes=await anyio.to_thread.run_sync(store.source_notes)
     for q in dict.fromkeys([query,english_query]):
         if not q.strip(): continue
         try:
@@ -82,32 +100,43 @@ async def brain_search(query:str,english_query:str='',limit:int=8) -> dict:
         except Exception:
             results.append({'query':q,'results':[],'status':'index unavailable; fresh-file fallback active'})
             continue
-        compact=[]
+        compact={}
         for hit in hits.get('results',[]):
-            path=hit.get('file_path','')
-            try: store.safe_path(path)
-            except ValueError: continue
-            compact.append({'path':path,'title':hit.get('title'),'score':hit.get('score'),
-                            'updated_at':hit.get('updated_at'),
-                            'snippet':(hit.get('matched_chunk') or hit.get('content') or '')[:950]})
-        results.append({'query':q,'results':compact,'has_more':hits.get('has_more',False)})
+            page=hit.get('file_path',''); path,title=page,hit.get('title')
+            try: store.safe_path(page)
+            except (ValueError,OSError): continue
+            # The index lists a note for some minutes after it was moved or deleted; its page is then the better answer.
+            try:
+                if page in notes and store.safe_path(notes[page][0]).is_file(): path,title=notes[page]
+            except (ValueError,OSError): pass
+            row={'path':path,'title':title,'score':hit.get('score'),
+                 'updated_at':hit.get('updated_at'),
+                 'snippet':(hit.get('matched_chunk') or hit.get('content') or '')[:950]}
+            # A source page of the wiki gives its place to the note it stands for, but not its own text and time.
+            if path==page: compact[path]=row
+            else: compact.setdefault(path,{**row,'updated_at':None,'snippet':''})
+        results.append({'query':q,'results':list(compact.values()),'has_more':hits.get('has_more',False)})
     fused={}
     for arm in results:
         for rank,hit in enumerate(arm['results'],1):
             row=fused.setdefault(hit['path'],{**hit,'fusion_score':0})
+            if not row['snippet'] and (hit['snippet'] or hit['updated_at']): row.update(hit)
             row['fusion_score']+=1/(30+rank)
     ranked=sorted(fused.values(),key=lambda h:-h['fusion_score'])[:limit]
-    fresh=store.fresh_search(english_query or query,limit,fused)
+    # In a thread: other calls are answered while the files are read.
+    fresh=await anyio.to_thread.run_sync(store.fresh_search,english_query or query,limit,fused)
     # On top of the limit: the newest notes on the subject, so an old answer does not hide a newer one, and the best
     # worded note the index did not return. The index hits inside the limit keep their order. Other files only
     # fill what the index left open.
     kept={hit['path'] for hit in ranked}
     combined={hit['path']:hit for pair in zip_longest(ranked,[hit for hit in fresh.added if hit['path'] not in kept]) for hit in pair if hit}
+    listed={*combined,*(hit['path'] for hit in fresh)}
     for hit in fresh:
-        if len(combined)<limit:combined.setdefault(hit['path'],hit)
-    combined=[{'fusion_score':0,**fused.get(path,hit),'date':fresh.dates.get(path)} for path,hit in combined.items()]
+        if len(combined)<limit and notes.get(hit['path'],[''])[0] not in listed:combined.setdefault(hit['path'],hit)
+    later=await anyio.to_thread.run_sync(store.replacements,list(combined))
+    combined=[{'fusion_score':0,**fused.get(path,hit),'date':fresh.dates.get(path),**later.get(path,{})} for path,hit in combined.items()]
     return {'results':combined,'indexed':results,'fresh_file_matches':fresh,'fresh_file_scope':getattr(fresh,'scope',{'status':'unknown'}),
-            'guidance':'Compare the dates before you say what is current; the newest note on a subject may not be listed first. Verify current files and dates with brain_read. Newer file modification time alone does not supersede a decision.'}
+            'guidance':'Compare the dates before you say what is current; the newest note on a subject may not be listed first. A result with superseded_by was replaced by that note, and one with closed_by has its next steps done: read the later note. Verify current files and dates with brain_read. Newer file modification time alone does not supersede a decision.'}
 
 @mcp.tool(annotations={'readOnlyHint':True,'openWorldHint':False})
 def brain_read(path:str,start_line:int=1,max_lines:int=160) -> dict:
@@ -116,9 +145,12 @@ def brain_read(path:str,start_line:int=1,max_lines:int=160) -> dict:
 
 @mcp.tool(annotations={'readOnlyHint':False,'destructiveHint':False,'idempotentHint':True,'openWorldHint':False})
 def brain_capture(event_id:str,title:str,outcome:str,source_app:str,source_reference:str,project:str='',
-                  decisions:list[str]|None=None,next_steps:list[str]|None=None,evidence_paths:list[str]|None=None) -> dict:
-    """Save an immutable milestone to the shared Inbox. Stable IDs deduplicate retries; use a new ID for a new milestone. Return a verified write receipt."""
-    return store.capture(event_id,title,outcome,source_app,source_reference,project,decisions,next_steps,evidence_paths)
+                  decisions:list[str]|None=None,next_steps:list[str]|None=None,evidence_paths:list[str]|None=None,
+                  supersedes:list[str]|None=None,closes:list[str]|None=None) -> dict:
+    """Save an immutable milestone to the shared Inbox. Stable IDs deduplicate retries; use a new ID for a new milestone. Take project from project_names in brain_context. supersedes: paths of earlier notes whose decision or fact this one replaces. closes: paths of earlier notes whose next steps are now done. Return a verified write receipt."""
+    receipt=store.capture(event_id,title,outcome,source_app,source_reference,project,decisions,next_steps,evidence_paths,supersedes,closes)
+    if notice:=store.sync_notice(): receipt['sync_notice']=notice
+    return receipt
 
 @mcp.tool(annotations={'readOnlyHint':False,'destructiveHint':False,'idempotentHint':True,'openWorldHint':False})
 def brain_update_current(path:str,title:str,content:str,source_paths:list[str],expected_sha256:str|None=None) -> dict:

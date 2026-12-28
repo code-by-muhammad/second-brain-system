@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib, json, math, os, re, tempfile
 import time,stat
 from brain_walk import walk,WalkLimit
-from datetime import datetime
+from datetime import datetime,timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 from filelock import FileLock
@@ -19,7 +19,30 @@ STATE.mkdir(parents=True, exist_ok=True)
 # checks and for the write. A capture that still outlasts its caller is saved, and a retry gets its receipt.
 WRITE_WAIT = 100
 TZ = ZoneInfo(cfg.DEVICE.get('timezone', 'Asia/Karachi'))
-SECRET = re.compile(r'(?i)(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{15,})|(?:api[_ -]?key|password|access[_ -]?token|secret)\s*[:=]\s*["\x27]?[A-Za-z0-9_+/=-]{16,})')
+# A credential in a note stops its save and its sync. Every alternative must have a match shorter than 128 characters:
+# brain_git screens large files in blocks that overlap by that much. A false match blocks a note, so a new alternative
+# is tried on a real vault first (25 Dec 2026: no false match in 11,966 files).
+SECRET = re.compile('(?i)(?:' + '|'.join((
+    r'-----BEGIN (?:[A-Z0-9]{1,20} ){0,3}PRIVATE KEY(?: BLOCK)?-----',
+    # Keys that a service marks with its own prefix.
+    r'\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|xox[a-z]-[A-Za-z0-9-]{15,}|xapp-[0-9]-[A-Za-z0-9-]{15,})',
+    r'\b(?:[rs]k_(?:live|test)_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9+/=]{20,}|shp(?:at|ca|pa|ss|ua)_[a-f0-9]{20,}|AccountKey=[A-Za-z0-9+/=]{40,})',
+    r'(?-i:\b(?:(?:AKIA|ASIA)[A-Z2-7]{16}\b|AIza[A-Za-z0-9_-]{35}|GOCSPX-[A-Za-z0-9_-]{20,}|ya29\.[A-Za-z0-9_-]{20,}|1//0[A-Za-z0-9_-]{30,}))',
+    r'(?-i:\b(?:glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|SG\.[A-Za-z0-9_-]{16,32}\.[A-Za-z0-9_-]{16,}|re_[A-Za-z0-9]{6,12}_[A-Za-z0-9]{16,}'
+    r'|sbp_[a-f0-9]{40}|sb_secret_[A-Za-z0-9_-]{20,}|ops_eyJ[A-Za-z0-9_-]{20,}|pit-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}|hf_[A-Za-z]{30,}'
+    r'|ntn_[A-Za-z0-9]{30,}|pat[A-Za-z0-9]{14}\.[a-f0-9]{40}|vc[pk]_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{30,}|[0-9]{8,10}:AA[A-Za-z0-9_-]{33}))',
+    # A signed token (JWT): its header, with the start of its content or longer than 60 characters.
+    r'(?-i:\beyJ(?:hbGciOi|0eXAiOi|raWQiOi)(?:[A-Za-z0-9_-]{5,60}\.eyJ[A-Za-z0-9_-]{10}|[A-Za-z0-9_-]{61}))',
+    r'hooks\.slack\.com/services/T[A-Za-z0-9_]{6,}/',
+    # user:password@host in an address, but not a placeholder and not this computer's own database.
+    r'\b[a-z][a-z0-9+.-]{1,10}://[^\s:/@<>"\x27`{}$*]{1,40}:(?![*<{$]|xxx|\.\.\.|pass(?:word)?@|postgres@|pw@)[^\s:/@<>"\x27`{}$*]{6,60}@(?!localhost|127\.)',
+    # A named value: any of 16 characters or more, or a shorter one that is mixed like a password and is not a path.
+    r'(?:api[_ -]?key|password|access[_ -]?token|secret(?:[_ -]?(?:access[_ -]?)?key)?)["\x27`*]{0,3}\s*[:=]\s*(?:["\x27`*]{1,3}\s*){0,2}[A-Za-z0-9_+/=-]{16,}',
+    r'\b(?:password|passwd|passcode|pwd)["\x27`*]{0,3}\s*[:=]\s*(?:["\x27`*]{1,3}\s*){0,2}(?!op://|(?:[a-z]:|\.{0,2}|~)[/\\]|[0-9.e+-]{1,60}(?:\s|\Z))(?=[^\s"\x27`<>]{0,40}[0-9])(?=[^\s"\x27`<>]{0,40}[A-Za-z])'
+    r'(?=[^\s"\x27`<>]{0,40}[!@#$%^&*?+=~.-])[^\s"\x27`<>(){}\[\]|,;]{8,}',
+    r'(?-i:\b(?:[Pp]assword|PASSWORD|[Pp]asswd|[Pp]wd|PWD)["\x27`*]{0,3}\s*[:=]\s*(?:["\x27`*]{1,3}\s*){0,2}(?=[A-Za-z0-9]{0,40}[0-9])(?=[A-Za-z0-9]{0,40}[a-z])'
+    r'(?=[A-Za-z0-9]{0,40}[A-Z])[A-Za-z0-9]{8,40}(?![A-Za-z0-9_./(]))',
+)) + ')')
 
 def stamp(): return datetime.now(TZ).isoformat(timespec='seconds')
 def digest(data): return hashlib.sha256(data).hexdigest()
@@ -223,9 +246,80 @@ def _write(p:Path,text:str,kind:str,expected_sha256:str|None=None):
         raise
 
 
+# The owner's list, shared with every device: under `## Names` one line for each project, `- Name: other spelling, other spelling`.
+PROJECT_NAMES='02-Areas/AI-Memory/Project-Names.md'
+def _name_key(value):return ''.join(c for c in value.casefold() if c.isalnum())
+
+def project_names():
+    """Every spelling on the owner's list and the one name it stands for; empty without a list."""
+    try:text=clean_text(_plain(_note_bytes(safe_path(PROJECT_NAMES))),NOTE_LIMIT)
+    except (OSError,ValueError,UnicodeError):return {}
+    rows=[(name.strip(),others.split(',')) for name,others in
+          re.findall(r'^- ([^:\[\]\n]{1,180})(?::(.*))?$',('\n'+text).partition('\n## Names\n')[2].partition('\n## ')[0],re.M)]
+    del rows[100:]  # The names go into every brain_context, so a list of any length must stay small there.
+    # A project's own name counts before another project's spelling of it.
+    names={}
+    for spelling,name in [(name,name) for name,_ in rows]+[(other,name) for name,others in rows for other in others]:
+        names.setdefault(_name_key(spelling),name)
+    return {key:name for key,name in names.items() if key}
+
+
+def source_notes():
+    """For every source page of the wiki in the index, the path and title of the note it stands for. Such a page has only
+    the note's title and links, and the compiler names it after the path of the note, so no page has to be opened."""
+    import sqlite3
+    from contextlib import closing
+    try:
+        with closing(sqlite3.connect((STATE/'memory.db').as_uri()+'?mode=ro',uri=True,timeout=2)) as index:
+            rows=[row for row in index.execute('SELECT file_path,title FROM entity') if all(isinstance(value,str) for value in row)]
+    except sqlite3.Error:return {}  # The results stay correct without it, with the pages in them.
+    notes={f'02-Areas/AI-Memory/Wiki/Sources/{digest(row[0].encode())[:16]}.md':row for row in rows}
+    return {path:notes[path] for path,_ in rows if path in notes}
+
+
+def replacements(paths):
+    """For the given notes, the later captures that say they supersede or close them, from the links in the index."""
+    import sqlite3,unicodedata
+    from contextlib import closing
+    paths=list(paths);found={}
+    try:
+        with closing(sqlite3.connect((STATE/'memory.db').as_uri()+'?mode=ro',uri=True,timeout=2)) as index:
+            for path,kind,later in index.execute(
+                    'SELECT old.file_path,link.relation_type,new.file_path FROM entity old JOIN relation link ON link.to_id=old.id '
+                    "JOIN entity new ON new.id=link.from_id WHERE link.relation_type IN ('supersedes','closes') AND new.file_path LIKE '00-Inbox/AI-Captures/%' AND old.file_path IN ("
+                    +','.join('?'*len(paths))+') ORDER BY new.file_path',paths):
+                # The index can lag behind the files or be damaged: the later note itself must say so, in a line of its own.
+                # Only the name is compared, because the earlier note can have moved to another folder since.
+                name=re.escape(unicodedata.normalize('NFC',path.rpartition('/')[2][:-3]))
+                try:
+                    if not re.search(rf'(?mi)^- {kind} \[\[(?:[^\]|#\n]*/)?{name}(?:\.md)?[\]|#]',unicodedata.normalize('NFC',_plain(_note_bytes(safe_path(later))))):continue
+                except (OSError,ValueError):continue
+                found.setdefault(path,{}).setdefault('superseded_by' if kind=='supersedes' else 'closed_by',[]).append(later)
+    except sqlite3.Error:pass  # The results stay correct without it.
+    return found
+
+
+def sync_notice():
+    """What to tell the owner when the notes of this device have not reached the other devices for hours; else None."""
+    try:
+        status=bounded_json_file(STATE/'maintenance-status.json',1_000_000)
+        git=clean_text(status['git'],2000).encode('utf-8','replace').decode();since=datetime.fromisoformat(status['synced_at']);now=datetime.now(TZ)
+        try:last=datetime.fromisoformat(status['at']);now-last
+        except (KeyError,ValueError,TypeError):last=since  # A stopped sync is told also without the time of the last try.
+        # A pass that is running now has not failed yet; one that says so for an hour has.
+        if git.startswith(('off','not requested')) or now-since<timedelta(hours=3) or git=='pending' and now-last<timedelta(hours=1): return None
+        if git.startswith('synced'):
+            if now-last<timedelta(hours=3): return None
+            git=('no sync has run since then. That is normal for 20 minutes after the computer was off or asleep; '
+                 'after that, check the service with brain_health')
+    except (OSError,ValueError,KeyError,TypeError,RecursionError): return None
+    return (f'Tell the owner: notes on this device have not been shared with the other devices since {since:%d %B %Y, %H:%M}. '
+            f'Saving and searching here still work. Reason: {git[:400]}')
+
+
 def capture(event_id:str,title:str,outcome:str,source_app:str,source_reference:str,
             project:str='',decisions:list[str]|None=None,next_steps:list[str]|None=None,
-            evidence_paths:list[str]|None=None):
+            evidence_paths:list[str]|None=None,supersedes:list[str]|None=None,closes:list[str]|None=None):
     for x in (event_id,title,outcome,source_reference,project): clean_text(x)
     clean_text(source_app,2000)
     if not event_id or len(event_id)>180 or not title.strip() or not outcome.strip() or not source_app or not source_reference.strip():
@@ -233,35 +327,45 @@ def capture(event_id:str,title:str,outcome:str,source_app:str,source_reference:s
     if any(x in event_id for x in ('\r','\n','-->')): raise ValueError('Invalid capture marker.')
     if len(title)>180 or len(project)>180: raise ValueError('Title/project too long.')
     decisions=decisions or []; next_steps=next_steps or []; evidence_paths=evidence_paths or []
-    if max(len(decisions),len(next_steps),len(evidence_paths))>30: raise ValueError('Too many list items.')
+    earlier={kind:paths for kind,paths in (('supersedes',supersedes),('closes',closes)) if paths}
+    if max(len(decisions),len(next_steps),len(evidence_paths),*map(len,earlier.values()))>30: raise ValueError('Too many list items.')
     for x in decisions+next_steps: clean_text(x,2000)
     for x in evidence_paths:
         clean_text(x,400)
         if not safe_path(x).is_file(): raise ValueError('Evidence note does not exist: '+x)
+    for x in sum(earlier.values(),[]):
+        clean_text(x,400)
+        if not safe_path(x).is_file(): raise ValueError('Earlier note does not exist: '+x)
     payload=dict(event_id=event_id,title=title,outcome=outcome,source_app=source_app,source_reference=source_reference,
-                 project=project,decisions=decisions,next_steps=next_steps,evidence_paths=evidence_paths)
+                 project=project,decisions=decisions,next_steps=next_steps,evidence_paths=evidence_paths,**earlier)
     fingerprint=digest(json.dumps(payload,sort_keys=True,ensure_ascii=False).encode())
     key=digest(event_id.encode())[:24]
     p=safe_path(f'00-Inbox/AI-Captures/{key}.md')
     _check_note_size(p)
+    names=project_names();notice={}
+    # A name that is not on the list is saved as it is: a milestone is never lost over its label.
+    if names and _name_key(project) not in names:
+        notice={'project_notice':(f'"{project}" is not on the list of project names' if project else 'No project was given')+
+                '. Saved as it is. Use one of these next time, or ask the owner to add it: '+', '.join(dict.fromkeys(names.values()))}
+    project=names.get(_name_key(project),project)
     with FileLock(str(STATE/'writer.lock'),timeout=WRITE_WAIT):
         cfg.write_admission()
         if p.exists():
             existing=_note_bytes(p)
             previous=frontmatter(existing.decode('utf-8'),strict=True)
             if previous.get('payload_sha256')==fingerprint:
-                return {'path':p.relative_to(VAULT).as_posix(),'status':'duplicate','sha256':digest(existing)}
+                return {'path':p.relative_to(VAULT).as_posix(),'status':'duplicate','sha256':digest(existing),**notice}
             raise ValueError('event_id already saved with different content. Use a new milestone ID; evidence is immutable.')
         now=stamp()
-        meta={'date':now[:10],'type':'work-log','tags':['ai-capture'],'event_id':event_id,
+        meta={'title':title,'date':now[:10],'type':'work-log','tags':['ai-capture'],'event_id':event_id,
               'source_app':source_app,'source_reference':source_reference,'project':project,
               'captured_at':now,'payload_sha256':fingerprint,'status':'captured'}
         body=f'# {title}\n\n## Outcome\n{outcome}\n\n## Decisions\n'+('\n'.join('- '+x for x in decisions) or '- None recorded.')
-        body+='\n\n## Next steps\n'+('\n'.join('- [ ] '+x for x in next_steps) or '- None recorded.')
+        body+='\n\n## Next steps\n'+('\n'.join('- '+x for x in next_steps) or '- None recorded.')
         body+='\n\n## Evidence\n'+('\n'.join('- '+note_link(x,p.relative_to(VAULT).as_posix()) for x in evidence_paths) or '- Session summary; verify claims against the source conversation.')
-        body+='\n\n## Links\n- [[Maps/AI-Context]]'
-        result=_write(p,note_text(meta,body),'capture')
-        return result
+        # The index reads the word before a link as the kind of the link.
+        body+='\n\n## Links\n- [[Maps/AI-Context]]'+''.join(f'\n- {kind} '+note_link(x,p.relative_to(VAULT).as_posix()) for kind in earlier for x in earlier[kind])
+        return {**_write(p,note_text(meta,body),'capture'),**notice}
 
 def update_current(path:str,title:str,content:str,source_paths:list[str],expected_sha256:str|None=None):
     """Only derived pages, with source evidence and compare-and-swap for existing files."""
@@ -293,9 +397,14 @@ def update_current(path:str,title:str,content:str,source_paths:list[str],expecte
 # A search reads this many of the newest files itself; the index covers every note. Reading the whole vault took
 # 12 to 16 seconds a search on 24 Dec 2026, and past a limit it dropped notes by folder order, not by age.
 FRESH_FILES = 3000
+# The text of the files the last search read, by path, with the file facts it was read at. Checking and reading 3,000
+# files took 3 of the 5 seconds of a search. A file whose facts changed, or that is a link now, is checked and read again.
+_KEPT = {}
+def _facts(info):return info.st_mode,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns
 _WIKI = '02-areas/ai-memory/wiki/'
 # These pages name many subjects or carry the time they were compiled, so they are never the newest note on one.
-def _listed(rel):return rel.casefold().startswith(('05-daily/','maps/',_WIKI))
+def _listed(rel):return rel.casefold().startswith(('05-daily/','maps/','02-areas/ai-memory/'))
+
 # Words that ask about the present or carry no subject.
 _ASK = set('the and for with was were where what which how does this that from about built project of to in on is a an it or at by be do my we are '
            'status current currently latest update updates updated recent newest now today progress state done'.split())
@@ -376,9 +485,10 @@ def _newest(rows,words,files):
 
 
 def fresh_search(query:str,limit:int=6,indexed=()):
+    global _KEPT
     clean_text(query,1000)
     words=_subject(query) or _subject(query,())
-    rows=[];dates={};known={};started=time.monotonic();files=0;total=0;skipped=0;reason=None
+    rows=[];dates={};known={};kept={};started=time.monotonic();files=0;total=0;skipped=0;reason=None
     def check(seconds=10):
         if time.monotonic()-started>=seconds:raise WalkLimit('fresh_search_time_limit')
     def errors(error):
@@ -395,17 +505,22 @@ def fresh_search(query:str,limit:int=6,indexed=()):
                 for name in names:
                     if name.lower().endswith('.md') and not name.startswith('.'):
                         check(5)
-                        try:newest.append((os.lstat(parent/name).st_mtime,parent/name))
+                        try:newest.append((os.lstat(parent/name),parent/name))
                         except OSError:skipped+=1
         except WalkLimit as error:reason=str(error)
-        for _,path in sorted(newest,key=lambda item:item[0],reverse=True):yield path
-    def read(p):
+        for info,path in sorted(newest,key=lambda item:item[0].st_mtime,reverse=True):yield path,info
+    def read(p,seen=None):
         nonlocal total
-        check();info=_scannable(p)
-        if total+info.st_size>64*1024*1024:raise WalkLimit('fresh_search_byte_limit')
-        raw=_note_bytes(p);total+=len(raw)
+        check();old=_KEPT.get(p)
+        if seen is not None and old and old[0]==_facts(seen):info=seen;_,size,rel,text=old
+        else:
+            info=_scannable(p);size=info.st_size
+            if total+size>64*1024*1024:raise WalkLimit('fresh_search_byte_limit')
+            raw=_note_bytes(p);size=len(raw);rel=p.relative_to(VAULT).as_posix();text=_plain(raw)
+        total+=size
         if total>64*1024*1024:raise WalkLimit('fresh_search_byte_limit')
-        rel=p.relative_to(VAULT).as_posix();text=_plain(raw);when,dates[rel]=_written(rel,text)
+        if seen is not None:kept[p]=(_facts(seen),size,rel,text)
+        when,dates[rel]=_written(rel,text)
         return rel,info,text,when
     try:
       # First the index hits, for their dates. Only the scanned files decide what is newest on the subject.
@@ -414,13 +529,13 @@ def fresh_search(query:str,limit:int=6,indexed=()):
         try:known[VAULT/rel]=read(VAULT/rel)
         except WalkLimit:raise
         except (OSError,ValueError,UnicodeError):continue
-      for p in paths():
+      for p,seen in paths():
         try:
             check()
             if p not in known:
                 files+=1
                 if files>FRESH_FILES:raise WalkLimit('fresh_search_file_limit')
-            rel,info,text,when=known.get(p) or read(p)
+            rel,info,text,when=known.get(p) or read(p,seen)
             low=text.lower()
             named={t for t,(_,pattern) in words.items() if pattern.search(p.stem)}
             inside={t for t,(base,pattern) in words.items() if base in low and pattern.search(text)};has=named|inside
@@ -430,6 +545,7 @@ def fresh_search(query:str,limit:int=6,indexed=()):
         except WalkLimit:raise
         except (OSError,ValueError,UnicodeError):skipped+=1;continue
     except WalkLimit as error:reason=str(error)
+    _KEPT=kept
     best=sorted((row for row,_,_ in rows),key=lambda x:(-x['matches'],-x['mtime']))
     # The best worded note the index did not return, which it may not have yet.
     unindexed=next((row for row in best if row['path'] not in indexed and not _listed(row['path'])),None)

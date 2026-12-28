@@ -130,12 +130,27 @@ def test_only_exact_darwin_isolated_supervisor_bridge_is_owned(framework,monkeyp
 
 
 def test_unknown_name_with_exact_runtime_script_refuses_instead_of_appearing_empty(framework,monkeypatch):
-    row=SimpleNamespace(pid=123,info={'name':'python3.12','cmdline':[str(framework.image),str(cfg.ROOT/'app/brain_supervisor.py')]})
+    row=SimpleNamespace(pid=123,info={'name':'renamed','cmdline':[str(framework.image),str(cfg.ROOT/'app/brain_supervisor.py')]})
     monkeypatch.setattr(processes.psutil,'process_iter',lambda _:iter([row]))
     monkeypatch.setattr(processes.psutil,'Process',lambda _:SimpleNamespace(exe=lambda:str(framework.image)))
     closed=[];monkeypatch.setattr(processes,'inspect',lambda *_:SimpleNamespace(close=lambda:closed.append(True)))
     with pytest.raises(processes.OwnershipError,match='unqualified image name'):processes.roots()
     assert closed==[True]
+
+
+@pytest.mark.parametrize('running',['stub','image'])
+def test_a_service_that_is_still_named_after_the_framework_stub_is_owned(framework,monkeypatch,running):
+    """A framework Python starts as bin/python3.12 and then replaces itself by its app image, named Python. Measured on
+    macOS 27: for some milliseconds after every start the name is python3.12, at the end of them with the new image."""
+    from brain_mac_registration import SERVICE_ENTRY
+    arguments=[str(framework.alias),'-I','-B','-c',SERVICE_ENTRY,str(cfg.ROOT/'app/brain_supervisor.py')]
+    row=SimpleNamespace(pid=123,info={'name':'python3.12','cmdline':arguments})
+    monkeypatch.setattr(processes.psutil,'process_iter',lambda _:iter([row]))
+    monkeypatch.setattr(processes.psutil,'Process',lambda _:SimpleNamespace(
+        create_time=lambda:100,cmdline=lambda:arguments,exe=lambda:str(getattr(framework,running)),ppid=lambda:1))
+    owned,=processes.roots()
+    assert owned.role=='supervisor' and owned.kind=='direct'
+    owned.close()
 
 
 def test_unrelated_editor_and_unreadable_process_do_not_change_inventory_availability(framework,monkeypatch):

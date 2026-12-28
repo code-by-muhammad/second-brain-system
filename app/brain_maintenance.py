@@ -56,7 +56,7 @@ def health_status(path,review_limit=20):
     except (OSError,ValueError,RecursionError): return {'status':'needs attention','error':'Maintenance status is unavailable, invalid or exceeds the 1 MB health-read limit; inspect the retained private receipt.'}
     if not isinstance(status,dict): return {'status':'needs attention','error':'Maintenance status is invalid.'}
     public={}
-    for key in ('at','status','stage','git','aggregation','error_type','error'):
+    for key in ('at','status','stage','git','synced_at','aggregation','error_type','error'):
         if key not in status: continue
         try: public[key]=_diagnostic_text(WITHHELD_DETAIL if status[key]==LEGACY_WITHHELD_DETAIL else status[key])
         except (ValueError,UnicodeError): public[key]='needs attention' if key=='status' else WITHHELD_DETAIL
@@ -248,10 +248,18 @@ def _daily_link(p,raw,meta,when):
     s._write(target,body,'daily_capture_link',expected_sha256=before)
     return True
 
+def _last_synced(now):
+    """When the notes last reached the other devices, from the pass before; a device without one starts its clock now."""
+    try:
+        last=s.bounded_json_file(s.STATE/'maintenance-status.json',1_000_000).get('synced_at')
+        return last if datetime.fromisoformat(last)<=datetime.fromisoformat(now) else now
+    except (OSError,ValueError,TypeError,RecursionError,AttributeError): return now
+
 def maintenance(sync=True):
     status={'at':s.stamp(),'status':'running','stage':'starting','captures_linked':0,'review':[],'git':'pending' if sync else 'not requested'}
     with FileLock(str(s.STATE/'maintenance.lock'),timeout=1):
       cfg.write_admission()
+      status['synced_at']=_last_synced(status['at'])
       save_status(status)
       try:
        with FileLock(str(s.STATE/'writer.lock'),timeout=30):
@@ -323,6 +331,7 @@ def maintenance(sync=True):
                     save_status(status)
                 with cleanup_reporting(report_git_cleanup_wait):
                     status['git']=sync_git()
+                if status['git'].startswith('synced'): status['synced_at']=s.stamp()
                 status['status']=status_before_git
             except GitSyncError as e:
                 try: status['git']='needs attention: '+_diagnostic_text(str(e))

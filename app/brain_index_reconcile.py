@@ -198,6 +198,25 @@ def _save(report):
         temporary.unlink(missing_ok=True)
 
 
+def _measure_chunks():
+    """Tell SQLite how the chunk table is filled, so a search finds its best chunks by their own index.
+
+    Nothing else writes these statistics. Without them SQLite takes the index on the project, which every chunk
+    shares, and reads all 200,000 rows for 100 of them. At most 400 rows of an index are looked at: under 0.1 s."""
+    import sqlite3
+    from contextlib import closing
+    path = cfg.STATE / 'memory.db'
+    if path.is_symlink() or path.is_junction():
+        return
+    try:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, timeout=10)) as conn:
+            conn.execute('PRAGMA analysis_limit=400')
+            conn.execute('ANALYZE search_vector_chunks')
+            conn.commit()
+    except sqlite3.Error:
+        pass  # Searches stay correct without it, only slower; the next pass tries again.
+
+
 def main():
     try:
         # The index lock keeps the initial and manual indexer out. The maintenance lock keeps out the pass that
@@ -214,6 +233,7 @@ def main():
             watchdog.start()
             try:
                 cfg.write_admission()
+                _measure_chunks()
                 plan = index.RepairPlan()
                 current = index.status(repair=plan)
                 cursors = _previous_cursors()
