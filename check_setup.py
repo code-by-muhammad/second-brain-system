@@ -247,15 +247,12 @@ def main():
             done = subprocess.run([str(python), str(root / 'app/brain_cli.py'), 'index', 'status'], capture_output=True, text=True,
                                   timeout=600, stdin=subprocess.DEVNULL, check=False,
                                   env={k: v for k, v in os.environ.items() if not k.startswith(('BRAIN_', 'BASIC_MEMORY_'))})
-            report = json.loads(done.stdout) if done.returncode == 0 else {}
+            report = json.loads(done.stdout) if done.returncode == 0 else {'reason': f'exit {done.returncode}'}
             state, reason = report.get('status'), report.get('reason')
-        except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
-            state, reason = None, None
-        # Only a check that ran out of time says nothing about the index itself.
-        add('PASS' if state == 'verified' else 'WARN', 'search index', str(state) if state == 'verified' else f'{state} ({reason}); ' + (
-            'the check by hand ran out of time, so wait for the next background check: current_index_coverage in brain_health'
-            if reason == 'status_time_limit' else
-            'a new index needs minutes, or hours for thousands of notes; otherwise run: brain_cli.py index retry'))
+        except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired) as error:
+            state, reason = None, type(error).__name__
+        add('PASS' if state == 'verified' else 'WARN', 'search index',
+            str(state) if state == 'verified' else f'{state} ({reason}); see "search index" in section 8 of docs/SETUP-GUIDE.md')
 
     if device.get('role') == 'maintainer':
         # Only the maintainer builds wiki pages. A device with no assistant, or with a run that stopped, says so here.

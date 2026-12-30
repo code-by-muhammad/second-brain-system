@@ -10,7 +10,7 @@ You need Git, [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.9.
 
 1. Open the [latest release](https://github.com/code-by-muhammad/second-brain-system/releases/latest) and copy the command for your system. It downloads the setup script, checks its SHA256 and starts it.
 2. Answer its questions: the notes folder and, for a folder that already has notes, the role of this device.
-3. Read the list at the end. Every line says `PASS`, `WARN`, `FAIL` or `MANUAL`. The device is ready when nothing says `FAIL`, the search index was `verified` at least once since the setup (in this list, or in `brain_health`, which shows the last background check with its time), you know the reason for any other `WARN`, and you have done the `MANUAL` lines. The first index takes minutes for a few hundred notes and hours for thousands; run the check again then. Later the index can say `needs review` for a while, because notes keep changing.
+3. Read the list at the end. Every line says `PASS`, `WARN`, `FAIL` or `MANUAL`. The device is ready when nothing says `FAIL`, every `WARN` is one that the [setup guide](docs/SETUP-GUIDE.md) calls normal or optional, or comes from a change you made on purpose, and you have done the `MANUAL` lines. The first index of thousands of notes takes hours; until then the line `search index` says `WARN`.
 
 The same command adds a second device or repairs an incomplete setup. The [setup guide](docs/SETUP-GUIDE.md) explains each step, updates, sync, a restore and the usual problems. You can also give that guide to an assistant with terminal access and let it do the work.
 
