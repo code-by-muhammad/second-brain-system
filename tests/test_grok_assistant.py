@@ -197,6 +197,17 @@ def test_grok_refusal_prevents_launch_even_when_health_is_running(acceptance,mon
     assert 'Grok Bot MCP registration' not in output
 
 
+@pytest.mark.parametrize('reason,hint',[('status_time_limit','background check'),('local_index_unavailable','index retry')])
+def test_only_a_check_that_ran_out_of_time_points_to_the_background_check(acceptance,monkeypatch,capsys,reason,hint):
+    check_setup,_,_,_,_,_=acceptance
+    health={'status':'running','version':'0.2.14','vault_exists':True,'database_exists':True}
+    def run(argv,**kwargs):return SimpleNamespace(returncode=0,stdout=json.dumps({'status':'needs attention','reason':reason} if 'index' in argv else health),stderr='')
+    monkeypatch.setattr(check_setup.subprocess,'run',run);monkeypatch.setattr(check_setup,'probe_stdio',lambda *args:(True,set()))
+    check_setup.main()
+    line=next(line for line in capsys.readouterr().out.splitlines() if 'search index' in line)
+    assert reason in line and [word for word in ('background check','index retry') if word in line]==[hint]
+
+
 def test_grok_probe_is_given_generated_platform_argv(acceptance,monkeypatch,capsys):
     check_setup,_,_,_,root,python=acceptance
     health={'status':'running','version':'0.2.14','vault_exists':True,'database_exists':True}

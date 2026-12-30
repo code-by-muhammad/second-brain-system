@@ -82,7 +82,9 @@ class KnownNotes:
         try:value=_json(path,64*1024*1024)
         except (OSError,ValueError,RecursionError):value={}
         # Another release may read a note differently, and a damaged file would send healthy notes to the repair.
-        usable=value.get('version')==cfg.VERSION and value.get('sha256')==self._digest(value)
+        usable=(value.get('version')==cfg.VERSION and value.get('sha256')==self._digest(value)
+                and type(value.get('pass')) is int and isinstance(value.get('notes'),dict)
+                and all(isinstance(row,list) and [type(part) for part in row]==[int,int,int,int,str,bool,str,int] for row in value['notes'].values()))
         self.rows=value['notes'] if usable else {}
         self.number=value['pass']+1 if usable else 1
 

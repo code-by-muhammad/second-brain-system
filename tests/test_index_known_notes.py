@@ -249,6 +249,14 @@ def test_a_memory_that_cannot_be_used_only_costs_a_full_read(notes,raw):
     assert result['status']=='verified' and opened==sorted(names)
 
 
+@pytest.mark.parametrize('value',[{'pass':'1','notes':{}},{'pass':1},{'pass':1,'notes':{'01-Projects/Note 0.md':[1,2,3,4,'a',False,'b']}}])
+def test_a_memory_of_another_shape_is_not_used(notes,value):
+    names,_,scan=notes;value={'version':cfg.VERSION,**value}
+    (cfg.STATE/'known.json').write_text(json.dumps({**value,'sha256':index.KnownNotes._digest(value)}))
+    result,opened,_=scan()
+    assert result['status']=='verified' and opened==sorted(names)
+
+
 def test_a_note_that_was_written_a_moment_ago_is_not_remembered(notes):
     names,clock,scan=notes;os.utime(cfg.VAULT/names[3],ns=((HOUR-1)*10**9,)*2)
     scan()
