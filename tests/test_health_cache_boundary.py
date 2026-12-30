@@ -124,6 +124,25 @@ def test_valid_component_cache_keeps_existing_health_fields(brain,monkeypatch,co
     assert path.read_bytes() == raw
 
 
+def test_health_shows_the_last_automatic_index_check_and_drops_an_older_failed_build(brain,monkeypatch):
+    monkeypatch.setattr(wiki,'status',lambda:{'status':'idle'})
+    build=brain[1]/'index-bootstrap-status.json';check=brain[1]/'index-reconcile-status.json'
+    failed={'status':'needs attention','error_type':'MemoryError','finished_at':'2026-01-13T15:19:35+00:00'}
+    build.write_text(json.dumps(failed));receipt={'status':'verified','checked_at':'2026-01-30T10:00:00+00:00','reason':'file_body_and_vector_structure_verified'}
+    check.write_text(json.dumps({**receipt,'cursors':{'files':'a'*64},'counts':{'refreshed':1}}))
+    result=health_function()()
+    assert {key:result['current_index_coverage'][key] for key in receipt}==receipt
+    assert not {'cursors','counts'} & result['current_index_coverage'].keys() and 'initial_index_validation' not in result
+    # A check that did not finish clears nothing, and neither does one from before the failed build.
+    for later in ({**receipt,'status':'needs attention','reason':'status_time_limit'},{**receipt,'checked_at':'2026-01-10T10:00:00+00:00'}):
+        check.write_text(json.dumps(later));result=health_function()()
+        assert result['initial_index_validation']==failed and result['current_index_coverage']['status']==later['status']
+    # A receipt that cannot be read is no result.
+    for raw in ('{','[]','{"status":5,"checked_at":null}'):
+        check.write_text(raw);result=health_function()()
+        assert result['current_index_coverage']['status']=='not checked' and result['initial_index_validation']==failed
+
+
 def test_missing_optional_caches_keep_health_available_without_creating_them(brain,monkeypatch):
     monkeypatch.setattr(wiki,'status',lambda:{'status':'idle'})
     result = health_function()()

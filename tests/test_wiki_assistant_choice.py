@@ -155,6 +155,7 @@ def test_codex_skill_already_in_the_common_folder_is_kept_current_and_not_double
     home=tmp_path/'home';common=home/'.agents/skills/second-brain';common.mkdir(parents=True);(common/'SKILL.md').write_text('old skill\n')
     (home/'.codex').mkdir()
     monkeypatch.setattr(helpers,'desktop_busy',lambda:False)
+    monkeypatch.setattr(helpers,'RELEASED',helpers.RELEASED|{helpers.text_digest('old skill')})  # An earlier release wrote it.
     result=helpers.plan(tmp_path/'runtime',tmp_path/'python.exe','new protocol',installer._codex_toml_plan,home=home,skill='new skill\n',selected=['codex'])
     skills=[row for row in result['files'] if row['path'].endswith('SKILL.md')]
     assert [row['path'] for row in skills]==[str((common/'SKILL.md').resolve())] and skills[0]['after']=='new skill\n'

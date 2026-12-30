@@ -24,6 +24,7 @@ EXIT_GRACE_SECONDS = 60
 PASS_SECONDS = 3 * index.MAX_STATUS_SECONDS + REPAIR_SECONDS + EXIT_GRACE_SECONDS
 RECEIPT_GRACE_SECONDS = 5
 RECEIPT = 'index-reconcile-status.json'
+KNOWN = 'index-known-notes.json'
 
 
 def _batch(values, cursors, kind):
@@ -58,7 +59,7 @@ def _permitted(relative):
     return candidate.resolve().is_relative_to(cfg.VAULT)
 
 
-async def _repair(plan, counts, cursors, eligible, manifest):
+async def _repair(plan, counts, cursors, eligible, manifest, known):
     import brain_index_worker
     brain_index_worker.install_search_refresh()  # The repair indexes in this process.
     from basic_memory import db
@@ -126,7 +127,7 @@ async def _repair(plan, counts, cursors, eligible, manifest):
 
         # Notes that changed while this ran are left to the next pass: no vectors are built from a scan
         # that no longer describes the folder.
-        if index.inventory(_scan_limit())[1] != manifest:
+        if index.inventory(_scan_limit(), known=known)[1] != manifest:
             counts['inventory_changed'] = 1
             return
         selected_vectors = list(_batch(vector_ids, cursors, 'vectors'))
@@ -141,9 +142,9 @@ async def _repair(plan, counts, cursors, eligible, manifest):
         await db.shutdown_db()
 
 
-async def _bounded_repair(plan, counts, cursors, eligible, manifest):
+async def _bounded_repair(plan, counts, cursors, eligible, manifest, known):
     async with asyncio.timeout(REPAIR_SECONDS):
-        await _repair(plan, counts, cursors, eligible, manifest)
+        await _repair(plan, counts, cursors, eligible, manifest, known)
 
 
 def _scan_limit():
@@ -235,7 +236,9 @@ def main():
                 cfg.write_admission()
                 _measure_chunks()
                 plan = index.RepairPlan()
-                current = index.status(repair=plan)
+                known = index.KnownNotes(cfg.STATE / KNOWN)
+                current = index.status(repair=plan, known=known)
+                known.save(bool(current.get('inventory_stable')))
                 cursors = _previous_cursors()
                 counts = dict(refreshed=0, removed=0, file_failures=0, vector_passes=0, vector_failures=0, inventory_changed=0)
                 error = None
@@ -247,17 +250,17 @@ def main():
                         os.environ['LOGFIRE_IGNORE_NO_CONFIG'] = '1'
                         from loguru import logger
                         logger.disable('basic_memory')
-                        eligible, manifest = index.inventory(_scan_limit())
+                        eligible, manifest = index.inventory(_scan_limit(), known=known)
                         # The plan was made from one scan; it is only acted on while the folder still matches it.
                         if manifest != current['coverage'].get('manifest_sha256'):
                             counts['inventory_changed'] = 1
                         else:
-                            asyncio.run(_bounded_repair(plan, counts, cursors, frozenset(eligible), manifest))
+                            asyncio.run(_bounded_repair(plan, counts, cursors, frozenset(eligible), manifest, known))
                     except (Exception, SystemExit) as exc:
                         # Only the kind of failure reaches the receipt. The upstream configuration loader ends with
                         # SystemExit and a message that can quote the configuration; that message is not passed on.
                         error = type(exc).__name__
-                    current = index.status()
+                    current = index.status(known=known)
                 # The receipt is written while the watchdog is still armed: storage that stalls here ends the
                 # process like anything else in the pass.
                 _save({

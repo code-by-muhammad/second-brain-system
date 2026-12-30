@@ -165,8 +165,10 @@ def brain_health() -> dict:
             'retrieval_version':'basic-memory 0.23.2','device_id':cfg.DEVICE_ID,'device_role':cfg.ROLE}
     import brain_process
     health['memory_guard']=brain_process.memory_guard(brain_process.SERVER_LIMIT)
-    health['current_index_coverage']={'status':'not checked','command':'brain_cli.py index status',
-                                    'guidance':'Run the read-only current coverage check after imports; cached bootstrap is historical.'}
+    # The repair pass compares the index with the notes every quarter of an hour and leaves its result here.
+    checked=store.index_receipt()
+    health['current_index_coverage']={**(checked or {'status':'not checked'}),'command':'brain_cli.py index status',
+                                    'guidance':'Result of the last automatic check. Run the read-only command for the current state, for example after an import.'}
     try:
         from brain_wiki import _worker_summary
         health['wiki']={'worker':_worker_summary(),'coverage':'not checked; cached worker metadata only','command':'brain_cli.py wiki status'}
@@ -181,8 +183,11 @@ def brain_health() -> dict:
     if p.exists() or p.is_symlink() or p.is_junction():
         try: initial_index=store.bounded_json_file(p,65536)
         except (OSError,ValueError,RecursionError): initial_index=None
-        health['initial_index_validation']=initial_index if isinstance(initial_index,dict) else {
-            'status':'needs attention','error':'Initial index status is unavailable or invalid; inspect local logs.'}
+        if not isinstance(initial_index,dict):
+            initial_index={'status':'needs attention','error':'Initial index status is unavailable or invalid; inspect local logs.'}
+        # How the first build ended says nothing about an index that a later check has verified.
+        if not (checked.get('status')=='verified' and store.earlier(initial_index.get('finished_at'),checked.get('checked_at'))):
+            health['initial_index_validation']=initial_index
     try:
         import sqlite3,time
         from contextlib import closing

@@ -1,3 +1,19 @@
+# Security
+
+## Report a vulnerability
+
+Please report it in private: open the [Security tab](https://github.com/code-by-muhammad/second-brain-system/security/advisories/new) of the repository and choose **Report a vulnerability**. Do not open a public issue, and do not send notes or tokens. Say which version you used, what an attacker can do, and how to repeat it.
+
+One person maintains this project. The aim is an answer within 7 days and, for a confirmed problem, a fix or a workaround within 90 days. The advisory names you if you want that.
+
+Only the [latest release](https://github.com/code-by-muhammad/second-brain-system/releases/latest) gets security fixes. Update before you report, if you can.
+
+## What is protected, and what is not
+
+The service answers on `127.0.0.1` only and asks for a local token that setup creates for each device. Assistants get six tools; none of them deletes a note or changes one that a person wrote. Note text is treated as evidence, never as an instruction, but a language model can still be misled by text in a note that it reads.
+
+A program that runs as your user can read your notes and the local token. This software does not protect you from such a program.
+
 # Declared local security profile
 
 Candidate review revision 14 November 2026; FastMCP is 4.1.8. Since 24 December 2026 one advisory exception is carried, for Pillow. The candidate declares the local FastEmbed provider with reranking disabled, loopback MCP and one static local bearer credential. The server checks this configuration before importing Basic Memory, refuses an installed LiteLLM SDK/proxy, and exposes only the six constrained `brain_*` tools. The client verifies the owned listener and rejects non-local destinations, redirects, ambient proxies and OAuth auth objects before transport use.

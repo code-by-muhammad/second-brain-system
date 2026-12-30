@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -88,47 +89,46 @@ def hashes(folder):
 
 def documented_prefix(route, release, python):
     """Use the actual documentation, including its Python flags; don't invent -I."""
-    groups = []
-    for name in ('README.md', 'docs/DEVICE-SETUP.md'):
-        choices = []
-        for line in (SOURCE / name).read_text(encoding='utf-8').splitlines():
-            if line.startswith('"<retained v0.1.7 Python>" '):
-                prefix=line.split(' --root ',1)[0]
-                arguments=shlex.split(prefix)
-                assert arguments==['<retained v0.1.7 Python>','-I','-B','<verified v0.2.20 checkout>/update.py'], 'Unexpected updater entrypoint or flags.'
-                if route=='updater-help':choices.append([str(python),'-I','-B',str(release/'update.py')])
-            elif line.startswith(('& $retainedPython ','& $recoveryPython ')):
-                variable,checkout=('$retainedPython','$brainRelease') if line.startswith('& $retainedPython ') else ('$recoveryPython','$originalCheckout')
-                assert line.startswith("& "+variable+" -I -B (Join-Path "+checkout+" 'update.py') --root "), 'Unsafe or unclassified concrete updater command.'
-            elif line.startswith('& $BrainBasePython '):
-                tail = line.removeprefix('& $BrainBasePython ')
-                assert shlex.split(tail)[:2] == ['-I','-B'], 'Every documented host command needs exact isolated/no-bytecode flags.'
-                verifier = ' -c ' in tail and "['verify']" in tail
-                preflight = tail.startswith('-I -B -c "import sys; assert sys.version_info')
-                relative_install = tail.startswith('-I -B install.py --')
-                absolute_install = (tail.startswith("-I -B (Join-Path $brainRelease 'install.py') --")
-                                    or tail.startswith('-I -B "$brainRelease/install.py" --'))
-                assert verifier or preflight or relative_install or absolute_install, 'Unclassified documented Python command: '+line
-                if route == 'manifest-verifier' and verifier:
-                    arguments = shlex.split(tail)
-                    choices.append([str(python), *arguments])
-                elif route == 'installer-help' and relative_install:
-                    arguments = shlex.split(tail.split('install.py', 1)[0] + 'install.py')
-                    assert arguments[-1] == 'install.py'
-                    choices.append([str(python), *arguments[:-1], str(release / 'install.py')])
-                elif route == 'installer-help' and absolute_install:
-                    choices.append([str(python),'-I','-B',str(release/'install.py')])
-            elif line.startswith('& ') and 'update.py' in line:
-                raise AssertionError('Unclassified updater command: '+line)
-        assert choices, 'Missing actual supported entrypoint in ' + name
-        assert all(choice == choices[0] for choice in choices), 'Platform examples disagree in ' + name
-        groups.append(choices[0])
-    assert groups[0] == groups[1], 'README/device guide entrypoint prefixes disagree.'
-    return groups[0]
+    # The README leads to the guides. A host command in it would be a second copy that can go stale unnoticed.
+    assert not re.search(r'(?m)^(& |")|install\.py|update\.py',(SOURCE/'README.md').read_text(encoding='utf-8')), 'A host Python command belongs in the device guide.'
+    name = 'docs/DEVICE-SETUP.md'
+    choices = []
+    for line in (SOURCE / name).read_text(encoding='utf-8').splitlines():
+        if line.startswith('"<retained v0.1.7 Python>" '):
+            prefix=line.split(' --root ',1)[0]
+            arguments=shlex.split(prefix)
+            assert arguments==['<retained v0.1.7 Python>','-I','-B','<verified v0.2.21 checkout>/update.py'], 'Unexpected updater entrypoint or flags.'
+            if route=='updater-help':choices.append([str(python),'-I','-B',str(release/'update.py')])
+        elif line.startswith(('& $retainedPython ','& $recoveryPython ')):
+            variable,checkout=('$retainedPython','$brainRelease') if line.startswith('& $retainedPython ') else ('$recoveryPython','$originalCheckout')
+            assert line.startswith("& "+variable+" -I -B (Join-Path "+checkout+" 'update.py') --root "), 'Unsafe or unclassified concrete updater command.'
+        elif line.startswith('& $BrainBasePython '):
+            tail = line.removeprefix('& $BrainBasePython ')
+            assert shlex.split(tail)[:2] == ['-I','-B'], 'Every documented host command needs exact isolated/no-bytecode flags.'
+            verifier = ' -c ' in tail and "['verify']" in tail
+            preflight = tail.startswith('-I -B -c "import sys; assert sys.version_info')
+            relative_install = tail.startswith('-I -B install.py --')
+            absolute_install = (tail.startswith("-I -B (Join-Path $brainRelease 'install.py') --")
+                                or tail.startswith('-I -B "$brainRelease/install.py" --'))
+            assert verifier or preflight or relative_install or absolute_install, 'Unclassified documented Python command: '+line
+            if route == 'manifest-verifier' and verifier:
+                arguments = shlex.split(tail)
+                choices.append([str(python), *arguments])
+            elif route == 'installer-help' and relative_install:
+                arguments = shlex.split(tail.split('install.py', 1)[0] + 'install.py')
+                assert arguments[-1] == 'install.py'
+                choices.append([str(python), *arguments[:-1], str(release / 'install.py')])
+            elif route == 'installer-help' and absolute_install:
+                choices.append([str(python),'-I','-B',str(release/'install.py')])
+        elif line.startswith('& ') and 'update.py' in line:
+            raise AssertionError('Unclassified updater command: '+line)
+    assert choices, 'Missing actual supported entrypoint in ' + name
+    assert all(choice == choices[0] for choice in choices), 'Platform examples disagree in ' + name
+    return choices[0]
 
 
-@pytest.mark.parametrize('name',['README.md','docs/DEVICE-SETUP.md'])
-@pytest.mark.parametrize('mutation',['drop-isolation','drop-no-bytecode','unknown-command'])
+@pytest.mark.parametrize('name,mutation',[('README.md','unknown-command'),('docs/DEVICE-SETUP.md','drop-isolation'),
+    ('docs/DEVICE-SETUP.md','drop-no-bytecode'),('docs/DEVICE-SETUP.md','unknown-command')])
 def test_documented_python_commands_fail_closed_on_unsafe_or_unclassified_forms(tmp_path,monkeypatch,name,mutation):
     original=SOURCE;fixture=tmp_path/'documented commands';(fixture/'docs').mkdir(parents=True)
     for relative in ('README.md','docs/DEVICE-SETUP.md'):

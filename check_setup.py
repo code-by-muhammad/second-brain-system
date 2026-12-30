@@ -95,10 +95,12 @@ def protocol(name, path, release, imports=True):
     if starts != 1 or ends != 1 or text.index(END) < text.index(BEGIN):
         return add('FAIL', name, f'{starts} begin and {ends} end markers loaded from {path}; exactly one pair is required')
     if release:
-        wanted = (release / 'docs/AI-PROTOCOL.md').read_text(encoding='utf-8').strip()
-        actual = text[text.index(BEGIN) + len(BEGIN):text.index(END)].strip()
-        if actual != wanted:
-            return add('FAIL', name, 'block differs from this release; refresh it')
+        digest = support()['text_digest']
+        actual = digest(text[text.index(BEGIN) + len(BEGIN):text.index(END)])
+        if actual != digest((release / 'docs/AI-PROTOCOL.md').read_text(encoding='utf-8')):
+            if actual in support()['RELEASED']:
+                return add('FAIL', name, 'block is from an earlier release; refresh it')
+            return add('WARN', name, 'block was edited on this device and is kept; compare it with docs/AI-PROTOCOL.md of this release')
     add('PASS', name, 'one block' + (' matching this release' if release else ''))
 
 
@@ -129,8 +131,13 @@ def skill(name, candidates, release):
     if len(real) > 1:
         return add('FAIL', name, 'separate copies: ' + ', '.join(map(str, real.values())))
     path = next(iter(real))
-    if release and path.read_bytes() != (release / 'skills/second-brain/SKILL.md').read_bytes():
-        return add('WARN', name, f'{path} differs from this release (fine if edited on purpose)')
+    text = path.read_text(encoding='utf-8-sig', errors='replace')
+    digest = support()['text_digest']
+    if release and digest(text) != digest((release / 'skills/second-brain/SKILL.md').read_text(encoding='utf-8')):
+        block = text[text.index(BEGIN) + len(BEGIN):text.index(END)] if BEGIN in text and END in text[text.index(BEGIN):] else ''
+        if digest(block) != digest((release / 'docs/AI-PROTOCOL.md').read_text(encoding='utf-8')):
+            return add('WARN', name, f'{path} differs from this release (fine if edited on purpose)')
+        return add('PASS', name, f'{path}, with your own text around the block')
     add('PASS', name, str(path))
 
 
@@ -144,7 +151,7 @@ def main():
     parser.add_argument('--root', default=str(Path.home() / '.local/share/second-brain'))
     parser.add_argument('--home', default=str(Path.home()))
     parser.add_argument('--clients', default='', help='Comma-separated: ' + ', '.join(CLIENTS))
-    parser.add_argument('--expect-version', help='For example 0.2.20')
+    parser.add_argument('--expect-version', help='For example 0.2.21')
     parser.add_argument('--release', help='Verified release checkout; compares the protocol block and skill with it')
     parser.add_argument('--no-hooks', action='store_true', help='The owner declined Claude Code hooks')
     parser.add_argument('--local-only', action='store_true', help='Notes must have no Git remote on this device')
@@ -273,15 +280,22 @@ def main():
         else:
             try:
                 hooks = load_json(home / '.claude/settings.json', home).get('hooks') or {}
-                missing = []
+                missing, off = [], []
                 for event in ('SessionStart', 'Stop'):
                     commands = [handler.get('command', '') for entry in hooks.get(event) or [] for handler in entry.get('hooks') or []]
                     mine = [c for c in commands if 'brain_hooks.py' in c]
                     parts = [shlex.split(c, posix=os.name != 'nt') for c in mine]
                     good = [p for p in parts if len(p) == 2 and same(p[0], python) and same(p[1], root / 'app/brain_hooks.py')]
-                    if len(mine) != 1 or len(good) != 1:
+                    if not mine:
+                        off.append(event)
+                    elif len(mine) != 1 or len(good) != 1:
                         missing.append(f'{event}: {len(mine)} found, {len(good)} for this runtime')
-                add('FAIL' if missing else 'PASS', 'Claude Code hooks', '; '.join(missing) or 'SessionStart and Stop, once each')
+                if len(off) == 2:
+                    missing.append('none found')
+                # One hook alone is a choice made on this device; setup and updates keep it that way.
+                add('FAIL' if missing else 'PASS', 'Claude Code hooks', '; '.join(missing) or
+                    ('SessionStart, once; the reminder at the end of a turn is off' if off == ['Stop'] else
+                     'Stop, once; the policy at the start of a session is off' if off else 'SessionStart and Stop, once each'))
             except (OSError, ValueError, AttributeError, TypeError):
                 add('FAIL', 'Claude Code hooks', '~/.claude/settings.json unreadable')
     if 'codex' in clients:

@@ -1,4 +1,4 @@
-# Second Brain setup guide (v0.2.20)
+# Second Brain setup guide (v0.2.21)
 
 One guide for a new device and for a device that already runs Second Brain. One command does the setup. This guide tells you what to prepare, what the command asks, and how to read its result.
 
@@ -18,7 +18,7 @@ A chat without terminal access cannot do this.
 | Grok Bot on its computer | Supported when `~/agent-data/workflows` is present, or with `--clients grok`. |
 | Notes kept on one device, no GitHub | Supported. Sync shows "off" and the check passes. |
 
-Release identity. Tag `v0.2.20`. The setup command checks the commit of the checkout it runs. Software repository: `https://github.com/code-by-muhammad/second-brain-system` (public, no account needed).
+Release identity. Tag `v0.2.21`. The setup command checks the commit of the checkout it runs. Software repository: `https://github.com/code-by-muhammad/second-brain-system` (public, no account needed).
 
 ## 1. Rules
 
@@ -47,19 +47,19 @@ You do not need a GitHub account. Sync is an optional extra (section 6).
 
 Mac and Linux:
 
-When this release is published, download `setup.sh` or `setup.ps1` from the v0.2.20 GitHub release and check its SHA256 against the hash on that release page before running it. Until then, or when the checkout is already on the machine, run its setup directly. `<runtime>` is `~/.local/share/second-brain` unless `SECOND_BRAIN_ROOT` was set; on the Grok Bot computer it is `/home/box/.local/share/second-brain`.
+When this release is published, download `setup.sh` or `setup.ps1` from the v0.2.21 GitHub release and check its SHA256 against the hash on that release page before running it. Until then, or when the checkout is already on the machine, run its setup directly. `<runtime>` is `~/.local/share/second-brain` unless `SECOND_BRAIN_ROOT` was set; on the Grok Bot computer it is `/home/box/.local/share/second-brain`.
 
 ```text
-uv run --no-project --python 3.12 python -I -B "<runtime>/releases/v0.2.20/setup_device.py" --root "<runtime>" --yes --vault "<notes>" --role capture
+uv run --no-project --python 3.12 python -I -B "<runtime>/releases/v0.2.21/setup_device.py" --root "<runtime>" --yes --vault "<notes>" --role capture
 ```
 
 Windows PowerShell, from the published `setup.ps1` or, with the checkout already at the release path:
 
 ```text
-& uv run --no-project --python 3.12 python -I -B "<runtime>\releases\v0.2.20\setup_device.py" --root "<runtime>" --yes --vault "<notes>" --role capture
+& uv run --no-project --python 3.12 python -I -B "<runtime>\releases\v0.2.21\setup_device.py" --root "<runtime>" --yes --vault "<notes>" --role capture
 ```
 
-The command runs the checkout at `<runtime>/releases/v0.2.20` and checks that tag. A release folder kept from an earlier run must match that checkout. If any check fails, nothing runs. Options below are added after `setup_device.py`.
+The command runs the checkout at `<runtime>/releases/v0.2.21` and checks that tag. A release folder kept from an earlier run must match that checkout. If any check fails, nothing runs. Options below are added after `setup_device.py`.
 
 What it asks on a new device:
 
@@ -73,7 +73,7 @@ What it does without asking:
 - [ ] Reads the system timezone.
 - [ ] Downloads the local search model (about 130 MB). Search runs on your computer.
 - [ ] Registers a background service that starts at login. On Linux with systemd as PID 1 this is the user unit. On Linux without systemd (PID 1 is tini or another supervisor, and there is no user bus) this is the user-space service, which also comes back after the host restarts.
-- [ ] Connects every assistant it finds: the connection, the session hooks, the instruction block and the skill. Claude Code and Codex are found automatically. Grok Bot is found when `~/agent-data/workflows` exists. The instruction text is one shared protocol, written into each assistant's own file.
+- [ ] Connects every assistant it finds: the connection, the session hooks, the instruction block and the skill. Claude Code and Codex are found automatically. Grok Bot is found when `~/agent-data/workflows` exists. The instruction text is one shared protocol, written into each assistant's own file. What you wrote in these files stays (section 4, "Your own text").
 - [ ] On a maintainer with no wiki assistant yet: records the assistant program that builds wiki pages when exactly one of `claude` and `codex` is installed. With both installed it asks you, or, when an assistant runs it, names the command to choose. Recording sends nothing (section 7).
 - [ ] Runs the acceptance check and prints the result.
 
@@ -103,7 +103,7 @@ If an initial setup was interrupted, rerun its original release command with the
 The command ends with a list like this:
 
 ```text
-PASS   service health: status running, version 0.2.20
+PASS   service health: status running, version 0.2.21
 PASS   Claude Code connection: points at this runtime
 PASS   Claude Code instructions: one block matching this release
 PASS   Claude Code skill: ...
@@ -131,16 +131,22 @@ What each piece is, if you need to look:
 | Skill | `~/.claude/skills/second-brain/`, `~/.codex/skills/second-brain/`, or the shared copy those link to. Grok Bot: `~/agent-data/workflows/second-brain/SKILL.md` |
 | Grok Bot registration spec | `~/agent-data/workflows/second-brain/mcp-registration.json`. Grok Bot does not load this file. The bot adds the one `second-brain` server (`command`, `args`, `env`) to the account. |
 
+Your own text. Setup and updates write only the text between the two marker lines, and only while it is a text that a release installed:
+
+- Everything outside the markers stays: your own rules in `CLAUDE.md` or `AGENTS.md`, and your own description and sections in the skill. This is the place for your additions.
+- A block that you edited stays as it is. Setup says `Left alone: ... The instruction block was edited here`, and the check shows a WARN. Compare it with `docs/AI-PROTOCOL.md` of the release, or move your additions below the END line, put the text of that file between the markers, and run the command again.
+- A Claude Code hook that you removed stays out. To get both back, remove the other `brain_hooks.py` entry too and run the command again.
+
 If your assistant files are links to one shared rules or skills folder inside your home folder, the setup follows the links and keeps one copy. It does not add a second block. A shared file outside your home folder is never written. Setup tells you it was left alone, and the check shows whether it is current.
 
 ## 5. Updating a device that already runs Second Brain
 
-Run the verified v0.2.20 checkout at the exact path below. The wizard checks the local tag, checkout and manifest. Keep the interpreter recorded in `device.json` and the previous release checkout for rollback. The updater accepts the exact installed application map from a verified prior checkout or a complete map for that version in the candidate's sealed predecessor catalog. The catalog includes specific builds of v0.2.14 and v0.2.15.
+Run the verified v0.2.21 checkout at the exact path below. The wizard checks the local tag, checkout and manifest. Keep the interpreter recorded in `device.json` and the previous release checkout for rollback. The updater accepts the exact installed application map from a verified prior checkout or a complete map for that version in the candidate's sealed predecessor catalog. The catalog includes specific builds of v0.2.14 and v0.2.15.
 
 Windows, macOS and Ubuntu with systemd use their existing registrations. A proven-unregistered Linux device without systemd can register its first user-space service in the same held transaction. Pass `--no-service` for a version change only on that proven-unregistered backend. A registered device needs its existing enabled service; an incomplete registration requires inspection before setup.
 
 ```text
-uv run --no-project --python 3.12 python -I -B /home/box/.local/share/second-brain/releases/v0.2.20/setup_device.py --root /home/box/.local/share/second-brain --yes --role capture
+uv run --no-project --python 3.12 python -I -B /home/box/.local/share/second-brain/releases/v0.2.21/setup_device.py --root /home/box/.local/share/second-brain --yes --role capture
 ```
 
 Replace both copies of the runtime path on any other device. Then run the same command with `--check --selftest` instead of `--yes --role capture`. On Linux and macOS, Claude Code, Codex and Grok Bot each keep one entry whose command is `<runtime>/bin/second-brain-mcp` with no arguments. Do not register the Python inside a release folder. Codex may still have its own timeout and environment keys. Windows keeps the recorded Python.
@@ -156,7 +162,7 @@ During:
 
 - [ ] Wait for the result. Do not interrupt it. The service stops only after every check has passed.
 
-If a v0.2.15 or older index worker is still live, setup defers before ending the old service. Wait for that pass to finish and rerun the same command. Check the private upgrade receipt if setup reports a recovery hold. Use its exact UUID and recorded controller Python with the verified v0.2.20 `update.py --recover --hold-id` procedure in [Device setup](DEVICE-SETUP.md#recovery).
+If a v0.2.15 or older index worker is still live, setup defers before ending the old service. Wait for that pass to finish and rerun the same command. Check the private upgrade receipt if setup reports a recovery hold. Use its exact UUID and recorded controller Python with the verified v0.2.21 `update.py --recover --hold-id` procedure in [Device setup](DEVICE-SETUP.md#recovery).
 - [ ] "Update deferred before a hold was created": nothing changed and the old version is still running. The reason is printed with it. Fix that cause and run the command again. A wiki run or a sync that is under way is such a cause too: run the command again ten minutes later.
 - [ ] "Upgrade failed; previous runtime health verified": it rolled back and the old version is running. Keep the files under the runtime's `state` folder and get the reason before a second attempt.
 - [ ] "Transaction outcome is uncertain": stop. Do not start, stop or delete anything. Ask the maintainer of this software.
@@ -239,12 +245,14 @@ Who writes the pages. The assistant program you choose, Claude (`claude`) or Cod
 | "Existing second-brain entry belongs to another or unknown runtime" | An older Second Brain connection points somewhere else. Remove that one entry from the assistant's settings, then run the command again. |
 | "Startup readiness failed" during an update | The new version did not answer in time. Read the last line. "Upgrade failed; previous runtime health verified": the old version was put back and is running, so run the command once more; if it fails a second time, stop and send the full output to the maintainer of this software. Any other last line ("recovery is incomplete", "outcome is uncertain"): stop, change nothing and send the full output. |
 | "Python launcher/base pair disagrees", or the tools fail only inside the Claude desktop app on Windows | Something was installed from a terminal inside that app. Run setup from ordinary PowerShell. Ask before renaming or removing the private Python copy the app made. |
+| "Left alone: ... The instruction block was edited here", or WARN "block was edited on this device" | Somebody changed the text between the two marker lines, and setup kept it. The assistant works, but it may miss a rule of this release. See "Your own text" in section 4. |
+| "block is from an earlier release" | The file was not refreshed, for example because it was open during the update. Run the command again. |
 | "Codex skill: separate copies" | Two copies of the skill exist, in `.codex/skills` and `.agents/skills`. Keep one, move the other to the Recycle Bin or Trash, and run the command with `--check`. |
 | "Claude Desktop is open" | Close it, or leave `claude-desktop` out of `--clients`. |
 | FAIL on a connection, hooks, instructions or skill line | Close that assistant, run the command again, then open a new chat. |
 | The assistant cannot see the `brain_` tools | It was open during setup. Restart it and open a new chat. |
 | Port 8765 is in use | If Second Brain already holds it, this device is already installed. If another program holds it, stop and ask. |
-| "search index" stays on WARN | See the latest background check in `state/index-reconcile-status.json` and run `index status` for current coverage. The running service checks every 15 minutes after the previous index worker finishes, and it can take multiple bounded passes to catch up. If you need to repair the index manually, run `"<DEVICE PYTHON>" "<RUNTIME>/app/brain_cli.py" index retry` with no extra options. Let it end by itself, then check `index status`. Use `index retry --full` only when `stale` stays above 0 after a plain retry. A full build of about 4,400 notes took two hours on an M3 Pro. |
+| "search index" stays on WARN | `brain_health` shows the latest background check under `current_index_coverage`; run `index status` for the state now. The running service checks every 15 minutes after the previous index worker finishes, and it can take multiple bounded passes to catch up. If you need to repair the index manually, run `"<DEVICE PYTHON>" "<RUNTIME>/app/brain_cli.py" index retry` with no extra options. Let it end by itself, then check `index status`. Use `index retry --full` only when `stale` stays above 0 after a plain retry. A full build of about 4,400 notes took two hours on an M3 Pro. |
 | "maintenance: needs attention: Operational log rotation is deferred" | A `service-*.log` file in the runtime's `logs` folder is over 5 MB. Before v0.2.9 this was almost always `service-maintenance.log`; since v0.2.9 that file is no longer written or counted, so update and run the command with `--check` again after the next background pass, at most about fifteen minutes later. If the line stays, another log is the large one: keep it and ask the maintainer of this software. |
 | "wiki assistant: none selected" or "Still open: No wiki assistant is selected" | Maintainer only. Both `claude` and `codex` are installed and nobody chose, or neither was found as a program. Run the command with `--wiki claude` or `--wiki codex`. If neither is found, install one first (on Windows the native `.exe`, not a `.cmd` launcher) and check that its `--version` answers in a new ordinary terminal. Wiki pages are optional; everything else works without this. |
 | "wiki assistant: the recorded choice cannot be used (...)" | The text in brackets is the reason; usually the assistant program was moved or removed after it was chosen. Run the command with `--wiki claude` or `--wiki codex`. |
@@ -253,7 +261,7 @@ Who writes the pages. The assistant program you choose, Claude (`claude`) or Cod
 | "notes sync: needs attention" | Read the text after it. Usual causes: no network, the GitHub sign-in expired, or other uncommitted files in the notes folder. |
 | "notes sync: paused" | The text after it says what blocks the sync: a conflict between two devices, files you staged yourself, or a deleted or renamed note. Nothing is lost. Clear that in the notes folder with Git and the sync resumes. |
 | After a restart the service is not running | Mac: `launchctl list | grep second-brain`. Windows: the task `SecondBrainLocalService`. Linux with systemd: `systemctl --user status second-brain.service`. Linux without systemd: `~/.config/second-brain/boot-start`, then run the command with `--check`. On a host that runs neither `~/.profile`, crontab, nor an autostart runner, the assistant command `<runtime>/bin/second-brain-mcp` runs that same boot check before it connects. |
-| "The inherited runtime directory is not this user session" or "This native backend requires Ubuntu24.04/systemd255" on v0.2.13 | Update to v0.2.20. Those refusals stay on a host whose PID 1 is systemd. A host whose PID 1 is not systemd uses the user-space service instead. |
+| "The inherited runtime directory is not this user session" or "This native backend requires Ubuntu24.04/systemd255" on v0.2.13 | Update to v0.2.21. Those refusals stay on a host whose PID 1 is systemd. A host whose PID 1 is not systemd uses the user-space service instead. |
 | "already reports version ..., but the installed runtime does not match" | This checkout is the same version as the device, and `app/` is an older build. The command changed nothing. Install it as the next version under `releases/` and run that setup. |
 | "Grok Bot connection" fails, or the bot has no `brain_` tools | The spec at `~/agent-data/workflows/second-brain/mcp-registration.json` must be the only `second-brain` server. Add that command, args and empty env in the Grok Bot account, then open a new chat. Delete that workflow folder only when it points at this runtime and you want the assistant removed; setup writes it again when Grok Bot is selected. |
 

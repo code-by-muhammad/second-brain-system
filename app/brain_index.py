@@ -16,6 +16,7 @@ import sqlite3
 import stat
 import time
 import tempfile
+import zlib
 from types import SimpleNamespace
 import brain_settings as cfg
 from brain_walk import walk,WalkLimit
@@ -36,6 +37,56 @@ class RepairPlan:
     files: set[str] = field(default_factory=set)
     vectors: set[int] = field(default_factory=set)
     removed: set[str] = field(default_factory=set)
+
+
+class KnownNotes:
+    """What earlier repair passes read, so that a pass opens only the notes that changed since.
+
+    On Windows every opened file waits for the antivirus: on a PC with 12,760 notes the first scan of a pass alone ran
+    past the time limit, so that nothing was ever repaired. A note counts as unchanged while its size, times and file
+    number are the same. So that an edit which kept all of them is found too, every note is read again in one hour out
+    of 23, and one that does not match the index is never taken from here. index status reads every note."""
+    TURNS=23
+    def __init__(self,path):
+        self.path=path;self.seen=set();self.fresh=set();self.changed=False
+        self.turn=int(time.time()//3600)%self.TURNS
+        try:value=_json(path,64*1024*1024)
+        except (OSError,ValueError,RecursionError):value={}
+        rows=value.get('notes') if value.get('version')==1 else None
+        self.rows=rows if isinstance(rows,dict) else {}
+
+    @staticmethod
+    def _facts(info):return [info.st_size,info.st_mtime_ns,info.st_ctime_ns,info.st_ino]
+
+    def get(self,relative,info):
+        self.seen.add(relative)
+        row=self.rows.get(relative)
+        if not isinstance(row,list) or len(row)!=7 or row[:4]!=self._facts(info):return None
+        if relative not in self.fresh and zlib.crc32(relative.encode('utf-8','surrogatepass'))%self.TURNS==self.turn:return None
+        return {'sha256':row[4],'bytes':row[0],'empty':row[5],'body_sha256':row[6]}
+
+    def put(self,relative,info,note):
+        # A second edit within the same tick of the clock would keep the time: a note is remembered once it is at rest.
+        if time.time_ns()-info.st_mtime_ns<5_000_000_000:return
+        row=[*self._facts(info),note['sha256'],note['empty'],note['body_sha256']];self.fresh.add(relative)
+        if self.rows.get(relative)!=row:self.rows[relative]=row;self.changed=True
+
+    def forget(self,relatives):
+        for relative in relatives:
+            self.fresh.discard(relative)
+            if self.rows.pop(relative,None) is not None:self.changed=True
+
+    def save(self,complete):
+        """Kept also after a scan that ran out of time, so that the next pass goes on where this one stopped."""
+        gone=self.rows.keys()-self.seen if complete else ()
+        if not self.changed and not gone:return
+        for relative in tuple(gone):del self.rows[relative]
+        if self.path.is_symlink() or os.path.isjunction(self.path):return
+        temporary=self.path.with_suffix('.tmp')
+        try:
+            temporary.write_text(json.dumps({'version':1,'notes':self.rows},separators=(',',':')),encoding='utf-8')
+            os.replace(temporary,self.path);self.changed=False
+        except OSError:temporary.unlink(missing_ok=True)  # The next pass reads more notes, nothing else.
 
 
 def _history_path(relative):
@@ -152,7 +203,7 @@ def _offline(stat):
     return bool(getattr(stat,'st_file_attributes',0)&(0x1000|0x40000|0x400000))
 
 
-def inventory(check=lambda:None,scope_counts=None):
+def inventory(check=lambda:None,scope_counts=None,known=None):
     from basic_memory.ignore_utils import should_ignore_path
     from basic_memory.index.filesystem import local_relative_path_is_filtered
     patterns=_patterns(); notes={}; total=0; errors=[]
@@ -185,6 +236,8 @@ def inventory(check=lambda:None,scope_counts=None):
             if before.st_size>MAX_NOTE_BYTES: raise IndexAttention('note_size_limit')
             total+=before.st_size
             if total>MAX_TOTAL_BYTES or len(notes)>=MAX_NOTES: raise IndexAttention('inventory_limit')
+            remembered=known.get(relative,before) if known is not None else None
+            if remembered is not None: notes[relative]=remembered; continue
             checksum=hashlib.sha256(); size=0; empty=True; pieces=[]
             with path.open('rb') as stream:
                 for block in iter(lambda:stream.read(65536),b''):
@@ -193,14 +246,15 @@ def inventory(check=lambda:None,scope_counts=None):
                     if size>MAX_NOTE_BYTES: raise IndexAttention('note_size_limit')
                     checksum.update(block); empty=empty and not block.strip();pieces.append(block)
             after=path.stat()
-            if (before.st_size,before.st_mtime_ns,before.st_ino)!=(after.st_size,after.st_mtime_ns,after.st_ino) or size!=before.st_size:
-                errors.append('source_changed')
+            changed=(before.st_size,before.st_mtime_ns,before.st_ino)!=(after.st_size,after.st_mtime_ns,after.st_ino) or size!=before.st_size
+            if changed: errors.append('source_changed')
             from basic_memory.file_utils import remove_frontmatter
             try:text=b''.join(pieces).decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
             except UnicodeError:raise IndexAttention('note_encoding_invalid') from None
             body=remove_frontmatter(text).replace('\x00','').strip()
             notes[relative]={'sha256':checksum.hexdigest(),'bytes':size,'empty':empty,
                              'body_sha256':hashlib.sha256(body.encode()).hexdigest()}
+            if known is not None and not changed: known.put(relative,after,notes[relative])
     if errors: raise IndexAttention(sorted(set(errors))[0])
     manifest=hashlib.sha256(json.dumps([(key,row['sha256'],row['bytes']) for key,row in sorted(notes.items())],ensure_ascii=True,separators=(',',':')).encode()).hexdigest()
     return notes,manifest
@@ -321,8 +375,8 @@ def _vectors(conn,project,entities,notes,model,check=lambda:None,*,repair:Repair
             'scope':'persisted derived search rows, chunk fingerprints and vector auxiliary hashes; raw-note semantic interpretation and retrieval quality are separate'}
 
 
-def status(*,deadline=None,repair:RepairPlan|None=None):
-    """No model calls, repair, source writes or DB creation; main DB opened ro."""
+def status(*,deadline=None,repair:RepairPlan|None=None,known:KnownNotes|None=None):
+    """No model calls, repair, source writes or DB creation; main DB opened ro. With known, unchanged notes are not read again."""
     plan=None
     if repair is not None:
         repair.files.clear()
@@ -335,7 +389,7 @@ def status(*,deadline=None,repair:RepairPlan|None=None):
     def check():
         if time.monotonic()>=deadline:raise IndexAttention('status_time_limit')
     try:
-        check();config=configuration();scope_counts={};notes,manifest=inventory(check,scope_counts)
+        check();config=configuration();scope_counts={};notes,manifest=inventory(check,scope_counts,known)
         history_scope=HISTORY_PATTERN in _patterns()
         coverage={'eligible':len(notes),'manifest_sha256':manifest}
         path=cfg.STATE/'memory.db'
@@ -386,11 +440,12 @@ def status(*,deadline=None,repair:RepairPlan|None=None):
                     (project,)).fetchone()[0]
                 vectors=_vectors(conn,project,entities,notes,_model(config),check,repair=plan)
             else:vectors={'status':'disabled; not verified'}
-        _,after=inventory(check)
+        _,after=inventory(check,known=known)
         complete=not any(coverage.get(key) for key in ('missing','extra','stale','duplicates','content_type_mismatches','orphan_search_rows','orphan_vector_chunks'))
         stable=manifest==after
         if repair is not None and plan is not None and stable:
             repair.files.update(plan.files)
+            if known is not None:known.forget(plan.files)
             repair.vectors.update(entity for entity in plan.vectors if entities[entity]['path'] not in plan.files)
             repair.removed.update(plan.removed)
         verified=bool(notes) and complete and stable and vectors.get('invalid')==0

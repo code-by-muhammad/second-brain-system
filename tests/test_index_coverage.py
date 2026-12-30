@@ -180,10 +180,10 @@ def test_stable_coverage_selects_only_affected_index_entries(brain, monkeypatch)
     }
     inventory = index.inventory
 
-    def change_after_snapshot(check, scope_counts=None):
+    def change_after_snapshot(check, scope_counts=None, known=None):
         if scope_counts is None:
             (cfg.VAULT / 'New.md').write_bytes(b'Changed while verifying.')
-        return inventory(check, scope_counts)
+        return inventory(check, scope_counts, known)
 
     monkeypatch.setattr(index, 'inventory', change_after_snapshot)
     assert index.status(repair=plan)['inventory_stable'] is False
@@ -291,18 +291,18 @@ def _reconcile_with(monkeypatch, *, status, manifest='m1', eligible=('A.md',)):
     import brain_index_reconcile as reconcile
     attempted = []
 
-    def scan(*, deadline=None, repair=None):
+    def scan(*, deadline=None, repair=None, known=None):
         if repair is not None:
             repair.files.update(status.get('_files', ()))
             repair.removed.update(status.get('_removed', ()))
         return {'status': 'needs review', 'checked_at': 'now', 'reason': 'coverage_or_vector_review_required',
                 'inventory_stable': True, 'coverage': {'eligible': status['eligible'], 'manifest_sha256': 'm1'}}
 
-    async def repair(plan, counts, cursors, eligible, manifest):
+    async def repair(plan, counts, cursors, eligible, manifest, known):
         attempted.append((sorted(plan.files), sorted(plan.removed), sorted(eligible), manifest))
 
     monkeypatch.setattr(index, 'status', scan)
-    monkeypatch.setattr(index, 'inventory', lambda check=lambda: None, scope_counts=None: ({name: {} for name in eligible}, manifest))
+    monkeypatch.setattr(index, 'inventory', lambda check=lambda: None, scope_counts=None, known=None: ({name: {} for name in eligible}, manifest))
     monkeypatch.setattr(reconcile, '_bounded_repair', repair)
     monkeypatch.setattr(cfg, 'require_local_search_runtime', lambda: None, raising=False)
     monkeypatch.setattr(cfg, 'write_admission', lambda: None)
@@ -403,7 +403,7 @@ def test_repair_that_outlives_its_budget_ends_its_process_and_says_so(brain, mon
 def test_repair_keeps_an_upstream_exit_message_out_of_the_log_and_bounds_its_own_scan(brain, monkeypatch, capfd):
     reconcile, attempted = _reconcile_with(monkeypatch, status={'eligible': 1, '_files': {'A.md'}})
 
-    async def refused(plan, counts, cursors, eligible, manifest):
+    async def refused(plan, counts, cursors, eligible, manifest, known):
         raise SystemExit('1 validation error: cloud_api_key input_value=synthetic-secret-value')
 
     monkeypatch.setattr(reconcile, '_bounded_repair', refused)

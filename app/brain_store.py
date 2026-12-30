@@ -317,6 +317,17 @@ def sync_notice():
             f'Saving and searching here still work. Reason: {git[:400]}')
 
 
+def index_receipt():
+    """Result of the last automatic comparison of the index with the notes; empty when none can be read."""
+    try: value=bounded_json_file(STATE/'index-reconcile-status.json',8192)
+    except (OSError,ValueError,RecursionError): return {}
+    return {key:value[key] for key in ('status','checked_at','reason') if isinstance(value.get(key),str)} if isinstance(value,dict) else {}
+
+def earlier(first,second):
+    try: return datetime.fromisoformat(first)<datetime.fromisoformat(second)
+    except (TypeError,ValueError): return False
+
+
 def capture(event_id:str,title:str,outcome:str,source_app:str,source_reference:str,
             project:str='',decisions:list[str]|None=None,next_steps:list[str]|None=None,
             evidence_paths:list[str]|None=None,supersedes:list[str]|None=None,closes:list[str]|None=None):
