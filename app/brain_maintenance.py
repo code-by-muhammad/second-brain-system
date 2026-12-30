@@ -289,12 +289,12 @@ def _capture_pass(p,link):
         s.clean_text(meta['event_id'],180); s.clean_text(meta['source_app'],2000)
         if any(x in meta['event_id'] for x in ('\r','\n','-->')): raise ValueError('Invalid capture marker.')
     except ValueError: return False,'invalid capture metadata; original preserved'
-    try: when=bounded_capture_datetime(meta['captured_at']); when-timedelta(days=1); when+timedelta(days=1)  # A daily note links both.
-    except (ValueError,OverflowError): return False,'invalid capture date; original preserved'
+    try: when=bounded_capture_datetime(meta['captured_at'])
+    except ValueError: return False,'invalid capture date; original preserved'
     try: return link(p,raw,meta,when),None
     except _DailyIdentityReview:
         return False,'daily capture marker has an edited, missing or ambiguous identity; owner must reconcile the existing daily entry before retry; owner content preserved'
-    except (OSError,UnicodeError,ValueError):
+    except (OSError,UnicodeError,ValueError,OverflowError):  # A new daily note names the days before and after it.
         return False,'daily note or template could not be linked; inspect the daily/template path, UTF-8, write access and concurrent changes; original preserved'
 
 def _may_link(status):
@@ -310,7 +310,7 @@ def _link_captures(status):
     A save waits for the writer lock and gives up after brain_store.WRITE_WAIT. So all captures are read without the
     lock, and each daily note once; only those without an entry are read again under it, and linked."""
     captures=sorted((s.VAULT/'00-Inbox/AI-Captures').glob('*.md')) if _may_link(status) else []
-    entries={}; reasons={}; missing=[]
+    entries={}; rows=[]
     def look(p,raw,meta,when):
         day=when.date()
         if day not in entries:
@@ -318,15 +318,14 @@ def _link_captures(status):
             except (OSError,UnicodeError,ValueError): entries[day]=None
         if entries[day] is None: raise ValueError('Daily note or template cannot be read.')
         return _entry_missing(p,meta,entries[day])
-    for p in captures:
-        absent,reasons[p]=_capture_pass(p,look)
-        if absent: missing.append(p)
+    for p in captures: rows.append([p,*_capture_pass(p,look)])
+    missing=[row for row in rows if row[1]]
     with FileLock(str(s.STATE/'writer.lock'),timeout=30) if missing else nullcontext():
         if not _may_link(status): return  # Reading took a while: another device may be the maintainer by now.
-        for p in missing:
-            linked,reasons[p]=_capture_pass(p,_daily_link); status['captures_linked']+=linked
-    for p in captures:
-        if reasons[p]: add_review(status,p,[reasons[p]])
+        for row in missing:
+            linked,row[2]=_capture_pass(row[0],_daily_link); status['captures_linked']+=linked
+    for p,_,reason in rows:
+        if reason: add_review(status,p,[reason])
 
 def maintenance(sync=True):
     status={'at':s.stamp(),'status':'running','stage':'starting','captures_linked':0,'review':[],'git':'pending' if sync else 'not requested'}

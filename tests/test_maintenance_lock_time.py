@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -137,7 +138,12 @@ def test_a_date_without_a_day_before_or_after_does_not_end_the_pass(brain, monke
     (vault / CAPTURES / 'zz.md').write_text(f'---\ncaptured_at: "{day}T00:00:00+00:00"\nevent_id: edge\nsource_app: test\n---\n# Edge\n', encoding='utf-8')
     result = m.maintenance()
     assert result['captures_linked'] == 1 and daily_for(saved).exists() and calls == ['sync']
-    assert [row['reasons'] for row in result['review']] == [['invalid capture date; original preserved']]
+    assert [row['path'] for row in result['review']] == [CAPTURES + '/zz.md']
+    # Only a new daily note needs the other two days.
+    name = datetime.fromisoformat(day).strftime('%Y-%m-%d-%A.md')
+    (vault / DAILY / name).write_text('## Work Log\n', encoding='utf-8')
+    result = m.maintenance()
+    assert result['captures_linked'] == 1 and not result['review']
 
 
 @pytest.mark.parametrize('call', range(1, 5))
