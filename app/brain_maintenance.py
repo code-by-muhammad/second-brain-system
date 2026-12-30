@@ -231,10 +231,12 @@ def _daily_note(when):
     return target,before,preserve_bom,body
 
 def _daily_entries(body):
-    """The line below each capture marker of a daily note; None for a marker that is there twice."""
+    """The line below each capture marker of a daily note; None for a marker that is there twice.
+
+    A longer line than a marker or an entry can be is an owner's text, and a pass keeps the entries of all days."""
     lines=body.split('\n'); entries={}
     for line,below in zip(lines,lines[1:]+['']):
-        if line.startswith('<!-- brain-capture:'): entries[line]=None if line in entries else below
+        if line.startswith('<!-- brain-capture:') and len(line)<1000: entries[line]=None if line in entries or len(below)>=1000 else below
     return entries
 
 def _entry_missing(p,meta,entries):
@@ -320,8 +322,8 @@ def _link_captures(status):
         if absent: missing.append(p)
     if missing:
         with FileLock(str(s.STATE/'writer.lock'),timeout=30):
-            # Reading took a while: another device may be the maintainer by now.
-            for p in missing if _may_link(status) else ():
+            if not _may_link(status): return  # Reading took a while: another device may be the maintainer by now.
+            for p in missing:
                 linked,reasons[p]=_capture_pass(p,_daily_link); status['captures_linked']+=linked
     for p in captures:
         if reasons[p]: add_review(status,p,[reasons[p]])

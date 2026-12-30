@@ -89,7 +89,8 @@ def test_an_entry_added_during_the_scan_is_not_added_twice(brain, during):
     path = template(brain[0]); saved = capture('raced-event'); p = s.safe_path(saved['path'])
 
     def another_program():
-        assert m._capture_pass(p, m._daily_link) == (True, None)
+        raw = p.read_text(encoding='utf-8'); meta = m.parse_meta(raw)
+        assert m._daily_link(p, raw, meta, m.bounded_capture_datetime(meta['captured_at']))
     during(path, another_program); result = m.maintenance(sync=False)
     assert result['captures_linked'] == 0 and not result['review']
     assert daily_for(saved).read_text(encoding='utf-8').count('<!-- brain-capture:raced-event -->') == 1
@@ -97,12 +98,14 @@ def test_an_entry_added_during_the_scan_is_not_added_twice(brain, during):
 
 def test_a_device_that_loses_ownership_during_the_scan_links_nothing(brain, during, monkeypatch):
     vault, _ = brain; template(vault); saved = capture('handed-over'); calls = git_recorder(monkeypatch)
+    (vault / CAPTURES / 'zz.md').write_text('# No metadata\n', encoding='utf-8')
 
     def handed_over():
         control = vault / PAGES / 'Wiki/Control.md'; control.parent.mkdir(parents=True)
         control.write_text('maintainer_device_id: another-device\n', encoding='utf-8')
     during(s.safe_path(saved['path']), handed_over); result = m.maintenance()
     assert result['captures_linked'] == 0 and result['aggregation'].startswith('skipped: shared ownership')
+    assert not result['review']  # They are for the owner of the device that links.
     assert not daily_for(saved).exists() and calls == ['sync']
 
 
@@ -118,6 +121,12 @@ def test_a_capture_that_is_moved_during_the_scan_gets_no_entry(brain, during):
     during(path, lambda: p.rename(brain[0] / 'moved.md')); result = m.maintenance(sync=False)
     assert result['captures_linked'] == 0 and [row['path'] for row in result['review']] == [saved['path']]
     assert not (brain[0] / DAILY).exists()
+
+
+def test_an_owner_text_below_a_marker_is_not_kept_for_the_whole_pass(brain):
+    marker, identity = '<!-- brain-capture:long -->', '- **What**'
+    entries = m._daily_entries('\n'.join([marker, 'x' * 1_000_000, marker[:-4] + 'y' * 1_000_000, '<!-- brain-capture:b -->', identity]))
+    assert entries == {marker: None, '<!-- brain-capture:b -->': identity}
 
 
 @pytest.mark.parametrize('call', range(1, 5))
@@ -187,6 +196,19 @@ def busy(brain, monkeypatch):
     return meanwhile
 
 
+def test_a_save_gives_up_two_seconds_after_it_began_however_long_a_look_at_the_note_takes(monkeypatch):
+    import brain_settings as cfg
+    clock = [100.0]
+
+    def later(seconds): clock[0] += seconds
+
+    def refused(*_): raise PermissionError('synthetic')
+    monkeypatch.setattr(time, 'monotonic', lambda: clock[0]); monkeypatch.setattr(time, 'sleep', later)
+    monkeypatch.setattr(os, 'replace', refused)
+    with pytest.raises(PermissionError): cfg.replace('new', 'note', lambda: later(.3))
+    assert 102 <= clock[0] < 102.4
+
+
 @either_write
 def test_an_edit_made_while_a_save_waits_for_the_file_is_kept(busy, write):
     note = busy(lambda note: note.write_bytes(b'owner edit\n'))
@@ -194,10 +216,11 @@ def test_an_edit_made_while_a_save_waits_for_the_file_is_kept(busy, write):
     assert note.read_bytes() == b'owner edit\n' and not list(note.parent.glob('.brain-*'))
 
 
-def test_a_new_spelling_of_the_name_given_while_a_save_waits_is_kept(busy):
+@either_write
+def test_a_new_spelling_of_the_name_given_while_a_save_waits_is_kept(busy, write):
     def renamed(note): note.rename(note.with_name('between.md')).rename(note.with_name('LOG.md'))
     note = busy(renamed)
-    with pytest.raises(ValueError): s._write(note, 'after\n', 'synthetic')
+    with pytest.raises((ValueError, w.WikiTransientError)): write(note)
     assert [path.name for path in note.parent.iterdir()] == ['LOG.md'] and note.with_name('LOG.md').read_bytes() == b'before\n'
 
 

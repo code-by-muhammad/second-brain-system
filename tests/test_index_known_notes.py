@@ -75,8 +75,9 @@ def test_the_pass_that_repairs_a_note_corrects_a_wrong_memory_of_it(one_pass):
 
 
 def test_the_pass_brings_the_index_into_the_file_cache_before_it_scans(one_pass,monkeypatch):
+    import brain_process
     names,run,reconcile=one_pass;steps=[];scan=index.status
-    monkeypatch.setattr(reconcile.brain_process,'start_read_ahead',steps.append)
+    monkeypatch.setattr(brain_process,'start_read_ahead',steps.append)
     monkeypatch.setattr(index,'status',lambda **options:steps.append('scan') or scan(**options))
     run()
     assert steps==[cfg.STATE/'memory.db','scan']

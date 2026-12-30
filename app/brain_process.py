@@ -819,14 +819,13 @@ def leave_low_priority(cpu=False):
     and 3 to 7 ms at normal, and a pass opens 25,000. Its passes keep the low CPU priority. The server, which answers
     people, takes the normal one: the same search took 6 seconds with it and 17 to 24 without. A refusal changes nothing."""
     if os.name!='nt':return
-    me=psutil.Process()
     try:
+        kernel=ctypes.WinDLL('kernel32');kernel.GetCurrentProcess.restype=wt.HANDLE
+        # ProcessMemoryPriority, MEMORY_PRIORITY_NORMAL: pages of a low priority process leave the file cache first.
+        kernel.SetProcessInformation(wt.HANDLE(kernel.GetCurrentProcess()),0,ctypes.byref(wt.ULONG(5)),4)
+        me=psutil.Process();me.ionice(psutil.IOPRIO_NORMAL)
         if cpu:me.nice(psutil.NORMAL_PRIORITY_CLASS)
-        me.ionice(psutil.IOPRIO_NORMAL)
     except (psutil.Error,OSError):pass
-    kernel=ctypes.WinDLL('kernel32');kernel.GetCurrentProcess.restype=wt.HANDLE
-    # ProcessMemoryPriority, MEMORY_PRIORITY_NORMAL: pages of a low priority process leave the file cache first.
-    kernel.SetProcessInformation(wt.HANDLE(kernel.GetCurrentProcess()),0,ctypes.byref(wt.ULONG(5)),4)
 
 
 _AHEAD=threading.Lock()

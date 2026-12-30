@@ -25,13 +25,14 @@ def replace(temporary,path,check=lambda:None):
     To open and read one note can take most of a second on a busy disk. check runs before each further try and raises
     when the file is no longer the one to replace: the other process may have been an editor that saved it."""
     import time
-    for attempt in range(40):
+    end=time.monotonic()+2;waited=False
+    while True:
         try:
-            if attempt:check()
+            if waited:check()
             return os.replace(temporary,path)
         except PermissionError:
-            if attempt==39:raise
-            time.sleep(.05)
+            if time.monotonic()>=end:raise
+            time.sleep(.05);waited=True
 
 def write_admission(hold_id=None):
     """Call after taking the writer's work lock; legacy code has no such gate."""

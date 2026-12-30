@@ -1397,8 +1397,10 @@ def _stream_publish(write,payload=None):
                 if sha!=write['after'] or size!=write['bytes']: raise WikiIntegrityError(BASE+'Log.md',field='archive')
             else: stream.write(write['text'].encode('utf-8'))
             stream.flush(); os.fsync(stream.fileno())
+        spelled=target.name in os.listdir(target.parent)
         def unchanged():
-            if _current_hash(_publication_target(write['path']))!=write['before']: raise _publication_conflict(write['path'])
+            if (_current_hash(_publication_target(write['path']))!=write['before']
+                or (target.name in os.listdir(target.parent))!=spelled): raise _publication_conflict(write['path'])
         unchanged()
         if archive:
             # Atomic create-only: never overwrite an independently created file.
