@@ -273,7 +273,8 @@ jobs:
           - os: ubuntu-24.04
             scenario: upgrade-0215
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # Homebrew has no ready packages for Intel Macs any more and compiles Python there, up to 37 minutes on a slow machine.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 70 || 40 }}
     env:
       SECOND_BRAIN_REF: ${{ github.head_ref || github.ref_name }}
       SECOND_BRAIN_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}

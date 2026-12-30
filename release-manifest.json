@@ -14,7 +14,7 @@
   "qualification_status": "candidate_pending_external_receipts",
   "sha256": {
     ".gitattributes": "1885cdcf82264bcd145a089116b45921048b4dd33363b3d10a4ac8c89df25e24",
-    ".github/workflows/verify.yml": "853ee4d9a9a1edbdfeea1897d52a0b687033ba01905cfe28c63cb0b6dddcb24f",
+    ".github/workflows/verify.yml": "5250b4424539fb0c57d88f6923b5a41aa6fd50db9a31a8d954abc83f2d4cddb5",
     ".gitignore": "a8310700b84bec5ae67c7e698127aa63f1b7bb6c6994e5fb940cd0f01c8b3f34",
     "CHANGELOG.md": "2883c7b1b9db10585d43338cccbae5a750814c362550a02633ce9a49444c42de",
     "CONTRIBUTING.md": "8cad079816f7c96fa4ebf461d9badbb0e9718d9a420c78cf298f0e0941db33a5",
