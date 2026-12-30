@@ -1,5 +1,6 @@
 """Deterministic maintenance: link captures, flag stale memory, serialize safe Git sync."""
 import codecs, hashlib, html, json, os, re, sys, time
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 from filelock import FileLock
@@ -288,8 +289,8 @@ def _capture_pass(p,link):
         s.clean_text(meta['event_id'],180); s.clean_text(meta['source_app'],2000)
         if any(x in meta['event_id'] for x in ('\r','\n','-->')): raise ValueError('Invalid capture marker.')
     except ValueError: return False,'invalid capture metadata; original preserved'
-    try: when=bounded_capture_datetime(meta['captured_at'])
-    except ValueError: return False,'invalid capture date; original preserved'
+    try: when=bounded_capture_datetime(meta['captured_at']); when-timedelta(days=1); when+timedelta(days=1)  # A daily note links both.
+    except (ValueError,OverflowError): return False,'invalid capture date; original preserved'
     try: return link(p,raw,meta,when),None
     except _DailyIdentityReview:
         return False,'daily capture marker has an edited, missing or ambiguous identity; owner must reconcile the existing daily entry before retry; owner content preserved'
@@ -320,11 +321,10 @@ def _link_captures(status):
     for p in captures:
         absent,reasons[p]=_capture_pass(p,look)
         if absent: missing.append(p)
-    if missing:
-        with FileLock(str(s.STATE/'writer.lock'),timeout=30):
-            if not _may_link(status): return  # Reading took a while: another device may be the maintainer by now.
-            for p in missing:
-                linked,reasons[p]=_capture_pass(p,_daily_link); status['captures_linked']+=linked
+    with FileLock(str(s.STATE/'writer.lock'),timeout=30) if missing else nullcontext():
+        if not _may_link(status): return  # Reading took a while: another device may be the maintainer by now.
+        for p in missing:
+            linked,reasons[p]=_capture_pass(p,_daily_link); status['captures_linked']+=linked
     for p in captures:
         if reasons[p]: add_review(status,p,[reasons[p]])
 

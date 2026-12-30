@@ -26,7 +26,7 @@ The index check gained the most. It also reads the index file in one go at its s
 
 ## A note that another program has open
 
-Windows refuses to replace a file while another program reads it. A save, the wiki log and the status files now try again for up to two seconds. Before each further try they look at the note again, so an edit or a new spelling of its name that somebody saved in that moment stays, and the save is refused as before.
+Windows refuses to replace a file while another program reads it. A save now tries again for about two seconds, and so do the status files of the maintenance pass and the index check, which tried for 0.15 seconds. Before each further try the save looks at the note again, so an edit or a new spelling of its name that somebody saved in that moment stays, and the save is refused as before.
 
 ## Upgrade
 
@@ -36,6 +36,7 @@ Place the verified, locally tagged checkout at `<runtime>/releases/v0.2.22` and 
 
 - The pass holds the lock while it links all new milestones and while it looks through the finished batches of the wiki compiler, Git synchronization while it commits and merges, and the wiki compiler while it publishes a batch. On that PC a whole synchronization took 12 seconds.
 - When other programs have pushed the index out of the file cache, each index check reads all of it again, 2.1 GB on that PC. It does not when less memory than that is available. Windows counts the file cache of other programs as available, so they may have to read their files from the disk again.
-- A save is still refused when another program keeps the note open for longer than two seconds (Windows).
+- A save is still refused when another program keeps the note open for longer than two seconds (Windows). The log of the wiki compiler is not tried again.
 - The pass judges notes that others may change at the same time. A note that changes in that moment can be listed for review once although nothing is wrong with it. The next pass looks again.
+- A milestone with the date 1 January of the year 1 or 31 December 9999 is listed for review. It ended every pass before, because a daily note links the day before and the day after.
 - The Pillow exception still ends on 23 January 2027.

@@ -96,9 +96,11 @@ def test_an_entry_added_during_the_scan_is_not_added_twice(brain, during):
     assert daily_for(saved).read_text(encoding='utf-8').count('<!-- brain-capture:raced-event -->') == 1
 
 
-def test_a_device_that_loses_ownership_during_the_scan_links_nothing(brain, during, monkeypatch):
+@pytest.mark.parametrize('new', [True, False], ids=['a new capture', 'nothing new'])
+def test_a_device_that_loses_ownership_during_the_scan_links_and_reports_nothing(brain, during, monkeypatch, new):
     vault, _ = brain; template(vault); saved = capture('handed-over'); calls = git_recorder(monkeypatch)
-    (vault / CAPTURES / 'zz.md').write_text('# No metadata\n', encoding='utf-8')
+    if not new: m.maintenance(sync=False)
+    before = daily_for(saved).exists(); (vault / CAPTURES / 'zz.md').write_text('# No metadata\n', encoding='utf-8')
 
     def handed_over():
         control = vault / PAGES / 'Wiki/Control.md'; control.parent.mkdir(parents=True)
@@ -106,7 +108,7 @@ def test_a_device_that_loses_ownership_during_the_scan_links_nothing(brain, duri
     during(s.safe_path(saved['path']), handed_over); result = m.maintenance()
     assert result['captures_linked'] == 0 and result['aggregation'].startswith('skipped: shared ownership')
     assert not result['review']  # They are for the owner of the device that links.
-    assert not daily_for(saved).exists() and calls == ['sync']
+    assert daily_for(saved).exists() == before and calls == ['sync']
 
 
 def test_a_title_that_the_owner_corrects_during_the_scan_is_the_one_that_is_linked(brain, during):
@@ -127,6 +129,15 @@ def test_an_owner_text_below_a_marker_is_not_kept_for_the_whole_pass(brain):
     marker, identity = '<!-- brain-capture:long -->', '- **What**'
     entries = m._daily_entries('\n'.join([marker, 'x' * 1_000_000, marker[:-4] + 'y' * 1_000_000, '<!-- brain-capture:b -->', identity]))
     assert entries == {marker: None, '<!-- brain-capture:b -->': identity}
+
+
+@pytest.mark.parametrize('day', ['0001-01-01', '9999-12-31'])
+def test_a_date_without_a_day_before_or_after_does_not_end_the_pass(brain, monkeypatch, day):
+    vault, _ = brain; template(vault); saved = capture('valid'); calls = git_recorder(monkeypatch)
+    (vault / CAPTURES / 'zz.md').write_text(f'---\ncaptured_at: "{day}T00:00:00+00:00"\nevent_id: edge\nsource_app: test\n---\n# Edge\n', encoding='utf-8')
+    result = m.maintenance()
+    assert result['captures_linked'] == 1 and daily_for(saved).exists() and calls == ['sync']
+    assert [row['reasons'] for row in result['review']] == [['invalid capture date; original preserved']]
 
 
 @pytest.mark.parametrize('call', range(1, 5))
@@ -157,32 +168,23 @@ def test_the_reviews_keep_the_order_of_the_captures_and_survive_a_failed_cleanup
     assert [Path(row['path']).name for row in status['review']] == ['a.md', 'b.md', 'Synthetic.md']
 
 
-def published(note):
-    w._stream_publish({'path': note.relative_to(s.VAULT).as_posix(), 'before': s.digest(b'before\n'), 'after': s.digest(b'after\n'),
-                       'kind': 'wiki_log', 'text': 'after\n'})
-
-
-either_write = pytest.mark.parametrize('write', [lambda note: s._write(note, 'after\n', 'synthetic'), published], ids=['save', 'wiki log'])
-
-
 @pytest.mark.skipif(os.name != 'nt', reason='only Windows refuses to replace an open file')
-@either_write
-def test_a_note_that_is_being_read_is_still_written(brain, monkeypatch, write):
+def test_a_note_that_is_being_read_is_still_written(brain, monkeypatch):
     """The pass now reads notes while others are saved, and on a busy disk one read takes most of a second."""
-    note = brain[0] / PAGES / 'Wiki/Log.md'; note.parent.mkdir(parents=True); note.write_bytes(b'before\n'); waited = []
+    note = brain[0] / PAGES / 'Synthetic.md'; note.parent.mkdir(parents=True); note.write_bytes(b'before\n'); waited = []
     with note.open('rb') as reader:
         def wait(seconds):
             waited.append(seconds)
             if sum(waited) >= 1.5: reader.close()
         monkeypatch.setattr(time, 'sleep', wait)
-        write(note)
+        s._write(note, 'after\n', 'synthetic')
     assert waited and note.read_text(encoding='utf-8') == 'after\n'
 
 
 @pytest.fixture
 def busy(brain, monkeypatch):
     """A note that cannot be replaced at once; what is given to it happens while the save waits."""
-    note = brain[0] / PAGES / 'Wiki/Log.md'; note.parent.mkdir(parents=True); note.write_bytes(b'before\n')
+    note = brain[0] / PAGES / 'Synthetic.md'; note.parent.mkdir(parents=True); note.write_bytes(b'before\n')
     refused, replace = [], os.replace
 
     def refuse_once(source, target):
@@ -209,19 +211,17 @@ def test_a_save_gives_up_two_seconds_after_it_began_however_long_a_look_at_the_n
     assert 102 <= clock[0] < 102.4
 
 
-@either_write
-def test_an_edit_made_while_a_save_waits_for_the_file_is_kept(busy, write):
+def test_an_edit_made_while_a_save_waits_for_the_file_is_kept(busy):
     note = busy(lambda note: note.write_bytes(b'owner edit\n'))
-    with pytest.raises((ValueError, w.WikiTransientError)): write(note)
+    with pytest.raises(ValueError): s._write(note, 'after\n', 'synthetic')
     assert note.read_bytes() == b'owner edit\n' and not list(note.parent.glob('.brain-*'))
 
 
-@either_write
-def test_a_new_spelling_of_the_name_given_while_a_save_waits_is_kept(busy, write):
-    def renamed(note): note.rename(note.with_name('between.md')).rename(note.with_name('LOG.md'))
+def test_a_new_spelling_of_the_name_given_while_a_save_waits_is_kept(busy):
+    def renamed(note): note.rename(note.with_name('between.md')).rename(note.with_name('SYNTHETIC.md'))
     note = busy(renamed)
-    with pytest.raises((ValueError, w.WikiTransientError)): write(note)
-    assert [path.name for path in note.parent.iterdir()] == ['LOG.md'] and note.with_name('LOG.md').read_bytes() == b'before\n'
+    with pytest.raises(ValueError): s._write(note, 'after\n', 'synthetic')
+    assert [path.name for path in note.parent.iterdir()] == ['SYNTHETIC.md'] and note.with_name('SYNTHETIC.md').read_bytes() == b'before\n'
 
 
 only_windows = pytest.mark.skipif(os.name != 'nt', reason='only Task Scheduler starts the service at low priority')
@@ -264,10 +264,17 @@ def test_the_supervisor_leaves_the_low_disk_priority_before_it_starts_anything(b
 
 
 @only_windows
-def test_a_refused_priority_does_not_stop_the_service(monkeypatch):
+def test_a_refused_priority_does_not_stop_the_service_or_the_other_priorities(monkeypatch):
+    import ctypes
     import psutil
     import brain_process
+    asked = []
 
-    def refused(*args): raise OSError('synthetic refusal')
-    monkeypatch.setattr(psutil.Process, 'nice', refused); monkeypatch.setattr(psutil.Process, 'ionice', refused)
+    def refuse(name, error):
+        def refused(*_, **__): asked.append(name); raise error
+        return refused
+    monkeypatch.setattr(ctypes, 'WinDLL', refuse('memory', OSError('synthetic')))
+    monkeypatch.setattr(psutil.Process, 'ionice', refuse('disk', psutil.AccessDenied()))
+    monkeypatch.setattr(psutil.Process, 'nice', refuse('processor', OSError('synthetic')))
     brain_process.leave_low_priority(cpu=True)
+    assert asked == ['memory', 'disk', 'processor']
