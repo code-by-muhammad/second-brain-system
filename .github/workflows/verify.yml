@@ -273,7 +273,8 @@ jobs:
           - os: ubuntu-24.04
             scenario: upgrade-0215
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # Homebrew has no ready packages for Intel Macs any more and compiles Python there, up to 37 minutes on a slow machine.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 70 || 40 }}
     env:
       SECOND_BRAIN_REF: ${{ github.head_ref || github.ref_name }}
       SECOND_BRAIN_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -332,13 +333,13 @@ jobs:
               SECOND_BRAIN_REF=v0.2.11 SECOND_BRAIN_COMMIT=f162d670b9e29b46215a7542860a8a083fcdf7eb \
                 setup --yes --vault "$RUNNER_TEMP/second brain notes" --role capture --clients claude-code
             fi
-            if [ "$SECOND_BRAIN_REF" != v0.2.20 ]; then
+            if [ "$SECOND_BRAIN_REF" != v0.2.21 ]; then
               # A pull request has no release tag, and main may already have it. Bind this disposable checkout to the exact CI commit.
-              release="$SECOND_BRAIN_ROOT/releases/v0.2.20"
+              release="$SECOND_BRAIN_ROOT/releases/v0.2.21"
               git clone -q -c core.autocrlf=false --no-tags --branch "$SECOND_BRAIN_REF" --single-branch \
                 https://github.com/code-by-muhammad/second-brain-system.git "$release"
               test "$(git -C "$release" rev-parse HEAD)" = "$SECOND_BRAIN_COMMIT"
-              git -C "$release" tag v0.2.20 "$SECOND_BRAIN_COMMIT"
+              git -C "$release" tag v0.2.21 "$SECOND_BRAIN_COMMIT"
               setup() { uv run --no-project --python 3.12 python -I -B "$release/setup_device.py" --root "$SECOND_BRAIN_ROOT" "$@"; }
             fi
             uv run --no-project --python 3.12 python -I -B tests/native_index_recovery.py --quiet-predecessor
@@ -347,7 +348,7 @@ jobs:
               uv run --no-project --python 3.12 python -I -B tests/native_index_recovery.py --quiet-predecessor
               setup --yes --clients claude-code,codex | tee "$RUNNER_TEMP/upgrade.txt"
             fi
-            grep -q 'PASS   installed version: 0.2.20' "$RUNNER_TEMP/upgrade.txt"
+            grep -q 'PASS   installed version: 0.2.21' "$RUNNER_TEMP/upgrade.txt"
             uv run --no-project --python 3.12 python -I -B tests/native_index_recovery.py --assert-codex "$RUNNER_TEMP/upgrade.txt"
             uv run --no-project --python 3.12 python -I -B tests/native_index_recovery.py --explicit
           else
@@ -403,13 +404,13 @@ jobs:
               $env:SECOND_BRAIN_REF = $candidateRef
               $env:SECOND_BRAIN_COMMIT = $candidateCommit
             }
-            if ($candidateRef -ne 'v0.2.20') {
-              $release = Join-Path $env:SECOND_BRAIN_ROOT 'releases/v0.2.20'
+            if ($candidateRef -ne 'v0.2.21') {
+              $release = Join-Path $env:SECOND_BRAIN_ROOT 'releases/v0.2.21'
               git clone -q -c core.autocrlf=false --no-tags --branch $candidateRef --single-branch https://github.com/code-by-muhammad/second-brain-system.git $release
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               $head = git -C $release rev-parse HEAD
               if ($LASTEXITCODE -ne 0 -or $head -ne $candidateCommit) { exit 1 }
-              git -C $release tag v0.2.20 $candidateCommit
+              git -C $release tag v0.2.21 $candidateCommit
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
             & uv run --no-project --python 3.12 python -I -B tests/native_index_recovery.py --quiet-predecessor
@@ -425,7 +426,7 @@ jobs:
               $upgradeExit = $LASTEXITCODE
             }
             $upgraded
-            if ($upgradeExit -ne 0 -or -not ($upgraded -match 'PASS   installed version: 0.2.20')) { exit 1 }
+            if ($upgradeExit -ne 0 -or -not ($upgraded -match 'PASS   installed version: 0.2.21')) { exit 1 }
             $upgraded | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'upgrade.txt')
             & uv run --no-project --python 3.12 python -I -B tests/native_index_recovery.py --assert-codex (Join-Path $env:RUNNER_TEMP 'upgrade.txt')
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

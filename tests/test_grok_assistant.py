@@ -117,6 +117,7 @@ def test_grok_resolves_each_leaf_and_refuses_an_external_registration(owner,monk
     monkeypatch.setattr(Path,'home',classmethod(lambda cls:home))
     folder=helpers.grok_directory(home);folder.mkdir()
     skill=home/'shared-skill';skill.write_bytes(b'old')
+    monkeypatch.setattr(helpers,'RELEASED',helpers.RELEASED|{helpers.text_digest('old')})  # An earlier release wrote it.
     external=tmp_path/'external-spec';external.write_bytes(b'{}')
     (folder/'SKILL.md').symlink_to(skill)
     (folder/'mcp-registration.json').symlink_to(external)
@@ -195,6 +196,22 @@ def test_grok_refusal_prevents_launch_even_when_health_is_running(acceptance,mon
     output=capsys.readouterr().out
     assert 'PASS   service health:' in output and 'FAIL   Grok Bot connection:' in output
     assert 'Grok Bot MCP registration' not in output
+
+
+@pytest.mark.parametrize('answer,line',[
+    (SimpleNamespace(returncode=0,stdout=json.dumps({'status':'needs attention','reason':'status_time_limit'}),stderr=''),'needs attention (status_time_limit)'),
+    (SimpleNamespace(returncode=3,stdout='',stderr='broken'),'None (exit 3)'),
+    (subprocess.TimeoutExpired('index status',600),'None (TimeoutExpired)')])
+def test_a_search_index_that_is_not_verified_shows_its_reason(acceptance,monkeypatch,capsys,answer,line):
+    check_setup,_,_,_,_,_=acceptance
+    health={'status':'running','version':'0.2.14','vault_exists':True,'database_exists':True}
+    def run(argv,**kwargs):
+        if 'index' not in argv:return SimpleNamespace(returncode=0,stdout=json.dumps(health),stderr='')
+        if isinstance(answer,Exception):raise answer
+        return answer
+    monkeypatch.setattr(check_setup.subprocess,'run',run);monkeypatch.setattr(check_setup,'probe_stdio',lambda *args:(True,set()))
+    check_setup.main()
+    assert f'WARN   search index: {line}; see' in capsys.readouterr().out
 
 
 def test_grok_probe_is_given_generated_platform_argv(acceptance,monkeypatch,capsys):

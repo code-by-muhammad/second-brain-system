@@ -150,6 +150,18 @@ MAX_CONFIG=64*1024*1024
 BEGIN='<!-- BEGIN SECOND-BRAIN -->'
 END='<!-- END SECOND-BRAIN -->'
 CLIENTS=('claude-code','claude-desktop','codex','hooks','grok')
+# SHA256 of every instruction text a release installed, without outer blank lines. An update replaces only these
+# texts; any other text was edited on the device and stays. A release that changes docs/AI-PROTOCOL.md adds its own.
+RELEASED=frozenset((
+    '7bc03c004a2d24ef4f3a8c1f8879f682e22a6e71b71af0faaefc8fa9cb7e4ddd',  # block, v0.1.0 to v0.1.7
+    '7b00249b5cc48351214cdf47d2018e0fb3960f9f22c541bc77d613a0b4675750',  # block, v0.1.8 to v0.2.5
+    '28de543fad933c28c27e8ad1512b09322d02d57201a4688f2aca8a6f62dd32eb',  # block, v0.2.6 to v0.2.13
+    'e9dfc5fb22842e79fd1a3a42ab567375035b4ad6d6c0f46c01c90b66fa7202e6',  # block, v0.2.14 and v0.2.15, which have no tag
+    '5c23f5333df0ba63c3b6616e69a3a425871d1c9a991cef1ea32b72a81eecbe89',  # block, v0.2.16 to v0.2.19
+    '4e314d948e8b28d7112f5efecdfe91f567f4679920ab42f61d558e1b4db9cb26',  # block, since v0.2.20
+    '85cdb2e54c599874187eab9ddba5c183aeb540caec766f3e6a1113f9314ceaa1',  # skill without a block, v0.1.7 to v0.2.5
+    'bd05fe7639a3d123f611de133d26771208ed512071233a1697bc3c3cbb133b66',  # skill without a block, v0.2.6 to v0.2.13
+))
 SKILL_FRONT='''---
 name: second-brain
 description: Retrieve dated evidence from the user's shared Obsidian Second Brain, or save a meaningful work milestone. Use for prior work, decisions and explicitly confirmed preferences; do not scan the vault for unrelated tasks.
@@ -491,6 +503,11 @@ def write_client(path,data,*,expected_sha256,mode=None):
 def digest(data):return None if data is None else hashlib.sha256(data).hexdigest()
 
 
+def text_digest(text):
+    """One value for an instruction text, whatever its line ends and outer blank lines."""
+    return digest(text.replace('\r\n','\n').strip('\n').encode('utf-8'))
+
+
 def _linked(path):
     path=Path(path)
     return any(part.is_symlink() or (hasattr(part,'is_junction') and part.is_junction()) for part in (path,*path.parents))
@@ -781,15 +798,21 @@ def plan(root,python,protocol,toml_plan,*,home=None,selected=None,refresh=False,
                 if starts!=ends or starts>1:raise ClientSkip('bad_markers','Ambiguous/incomplete managed protocol markers: '+str(path))
                 if starts and content.index(END)<content.index(BEGIN):
                     raise ClientSkip('bad_markers','Managed protocol marker order is invalid: '+str(path))
-                if refresh and not starts:raise ClientSkip('missing_owned_block','No existing managed protocol block.')
-                if kind=='skill':
-                    after=skill
-                else:
-                    block=BEGIN+'\n'+protocol.rstrip()+'\n'+END
-                    if starts:
-                        first=content.index(BEGIN);last=content.index(END)
-                        after=content[:first]+block+content[last+len(END):]
-                    else:after=content.rstrip()+'\n\n'+block+'\n'
+                line='\r\n' if '\r\n' in content else '\n'
+                block=(BEGIN+'\n'+protocol.rstrip()+'\n'+END).replace('\n',line)
+                if starts:
+                    # Only the text between the markers is ours, and only while nobody edited it. An empty block holds nothing to keep.
+                    first=content.index(BEGIN);last=content.index(END);old=content[first+len(BEGIN):last]
+                    if old.strip() and text_digest(old) not in RELEASED|{text_digest(protocol)}:
+                        raise ClientSkip('edited_block','The instruction block was edited here and is kept as it is. Compare it with docs/AI-PROTOCOL.md of this release: '+str(path))
+                    after=content[:first]+block+content[last+len(END):]
+                elif kind=='skill' and (not content.strip() or text_digest(content) in RELEASED):after=skill.replace('\n',line)
+                elif kind=='skill':
+                    # The skills up to v0.2.13 had no markers. A block below an edited one would be a second set of instructions.
+                    raise ClientSkip('edited_block','This skill has no instruction block and is not the text of a release, so it is kept as it is. Move it away, run setup again, and put your own lines back below the END line: '+str(path))
+                elif refresh:raise ClientSkip('missing_owned_block','No existing managed protocol block.')
+                else:after=content+(('' if content.endswith('\n') else line)+line if content else '')+block+line
+                if (before or b'').startswith(b'\xef\xbb\xbf'):after='\ufeff'+after
             elif kind=='grok':
                 servers=data.get('mcpServers',{})
                 if servers in ({},None):servers={}
@@ -801,25 +824,29 @@ def plan(root,python,protocol,toml_plan,*,home=None,selected=None,refresh=False,
             else:
                 hooks=data.get('hooks',{})
                 if not isinstance(hooks,dict):raise ValueError('Invalid hooks object: '+str(path))
-                found=False
-                create=not refresh
+                found=set();rows={}
                 command=('"'+str(python).replace('\\','/')+'" "'+str(root/'app/brain_hooks.py').replace('\\','/')+'"') if os.name=='nt' else shlex.join([str(python),str(root/'app/brain_hooks.py')])
                 for event in ('SessionStart','Stop'):
                     entries=hooks.get(event,[])
                     if not isinstance(entries,list):raise ValueError('Invalid hook event: '+str(path))
-                    replacement=[];event_owned=False
+                    replacement=[]
                     for entry in entries:
                         if not isinstance(entry,dict) or not isinstance(entry.get('hooks',[]),list):raise ValueError('Invalid hook entry: '+str(path))
                         handlers=[]
                         for handler in entry.get('hooks',[]):
                             if not isinstance(handler,dict) or not isinstance(handler.get('command',''),str):raise ValueError('Invalid hook command: '+str(path))
                             if _hook_owned(handler.get('command',''),root):
-                                handlers.append({**handler,'command':command});event_owned=True;found=True
+                                handlers.append({**handler,'command':command});found.add(event)
                             else:handlers.append(handler)
                         replacement.append({**entry,'hooks':handlers})
-                    if create and not event_owned:replacement.append({'hooks':[{'type':'command','command':command,'timeout':10}]})
-                    if event in hooks or create:hooks[event]=replacement
+                    rows[event]=replacement
                 if refresh and not found:raise ClientSkip('missing_owned_hook','no exact owned hook')
+                for event,replacement in rows.items():
+                    if not refresh and event not in found:
+                        # One of the two was taken out on this device: that was a choice, so it stays out.
+                        if found:skip(client,path,'removed_hook','The '+event+' hook was removed on this device and stays out. To get it back, remove the other Second Brain hook too and run setup again.')
+                        else:replacement.append({'hooks':[{'type':'command','command':command,'timeout':10}]})
+                    if event in hooks or replacement:hooks[event]=replacement
                 data['hooks']=hooks;after=json.dumps(data,indent=2,ensure_ascii=False)+'\n'
             encoded=after.encode('utf-8')
             records.append({'client':client,'path':str(path.absolute()),'before_sha256':digest(before),'after_sha256':digest(encoded),'after':after})

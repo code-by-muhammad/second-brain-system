@@ -1,6 +1,7 @@
 """Repair bounded local search drift from current Markdown, without a rebuild."""
 import asyncio
 from bisect import bisect_right
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -19,11 +20,12 @@ REPAIR_SECONDS = 240
 # Cancelling the repair cannot stop model work already handed to a thread, and the process would wait for it
 # while holding the index lock. Past this grace the process ends itself; SQLite rolls an open write back.
 EXIT_GRACE_SECONDS = 60
-# One pass is two coverage scans, one inventory and the repair. The scans carry their own limit; this is
-# the sum, after which the process ends itself whatever it is waiting on, so its locks cannot stay held.
-PASS_SECONDS = 3 * index.MAX_STATUS_SECONDS + REPAIR_SECONDS + EXIT_GRACE_SECONDS
+# One pass is two coverage scans, one inventory, the repair and two short rereads. Each carries its own limit; this
+# is the sum, after which the process ends itself whatever it is waiting on, so its locks cannot stay held.
+PASS_SECONDS = 3 * index.MAX_STATUS_SECONDS + 2 * index.KnownNotes.SECONDS + REPAIR_SECONDS + EXIT_GRACE_SECONDS
 RECEIPT_GRACE_SECONDS = 5
 RECEIPT = 'index-reconcile-status.json'
+KNOWN = 'index-known-notes.json'
 
 
 def _batch(values, cursors, kind):
@@ -41,29 +43,11 @@ def _batch(values, cursors, kind):
     return tuple(value for _, value in selected)
 
 
-def _permitted(relative):
-    # Recheck paths after the inventory. Missing parents are valid for a deleted
-    # note, but linked directories and offline placeholders are never followed.
-    candidate = cfg.VAULT / index._path(relative)
-    for path in (candidate, *candidate.parents):
-        if path == cfg.VAULT:
-            break
-        if path.is_symlink() or path.is_junction():
-            return False
-        try:
-            if index._offline(path.lstat()):
-                return False
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-    return candidate.resolve().is_relative_to(cfg.VAULT)
-
-
-async def _repair(plan, counts, cursors, eligible, manifest):
+async def _repair(plan, files, counts, cursors, eligible, manifest, known):
     import brain_index_worker
     brain_index_worker.install_search_refresh()  # The repair indexes in this process.
     from basic_memory import db
     from basic_memory.config import ConfigManager
-    from basic_memory.ignore_utils import should_ignore_path
     from basic_memory.index.local_dependencies import build_local_index_project_dependencies
     from basic_memory.index.local_project import LocalProjectIndexDeletePathVerifier
     from basic_memory.indexing.project_index_maintenance import (
@@ -88,7 +72,7 @@ async def _repair(plan, counts, cursors, eligible, manifest):
             raise index.IndexAttention('database_project_mismatch')
         runtime = await build_local_index_project_dependencies(project)
 
-        removed = tuple(path for path in _batch(plan.removed, cursors, 'removed') if _permitted(path))
+        removed = tuple(path for path in _batch(plan.removed, cursors, 'removed') if index._permitted(path))
         followups = []
         vector_ids = set(plan.vectors)
         if removed:
@@ -113,9 +97,9 @@ async def _repair(plan, counts, cursors, eligible, manifest):
             vector_ids.update(deleted.relation_cleanup_entity_ids)
 
         patterns = index._patterns()
-        for path in dict.fromkeys((*_batch(plan.files, cursors, 'files'), *followups)):
+        for path in dict.fromkeys((*files, *followups)):
             try:
-                if not _permitted(path) or should_ignore_path(cfg.VAULT / path, cfg.VAULT, patterns):
+                if not index._permitted(path) or index._ignored(cfg.VAULT / path, patterns):
                     continue
                 # This pinned indexer also refreshes FTS for unchanged file SHA.
                 result = await runtime.file_indexer.index_file(path, source='local-index-reconcile')
@@ -126,7 +110,7 @@ async def _repair(plan, counts, cursors, eligible, manifest):
 
         # Notes that changed while this ran are left to the next pass: no vectors are built from a scan
         # that no longer describes the folder.
-        if index.inventory(_scan_limit())[1] != manifest:
+        if index.inventory(_scan_limit(), known=known)[1] != manifest:
             counts['inventory_changed'] = 1
             return
         selected_vectors = list(_batch(vector_ids, cursors, 'vectors'))
@@ -141,9 +125,9 @@ async def _repair(plan, counts, cursors, eligible, manifest):
         await db.shutdown_db()
 
 
-async def _bounded_repair(plan, counts, cursors, eligible, manifest):
+async def _bounded_repair(plan, files, counts, cursors, eligible, manifest, known):
     async with asyncio.timeout(REPAIR_SECONDS):
-        await _repair(plan, counts, cursors, eligible, manifest)
+        await _repair(plan, files, counts, cursors, eligible, manifest, known)
 
 
 def _scan_limit():
@@ -167,7 +151,8 @@ def _deadline_exit():
     last.daemon = True
     last.start()
     try:
-        _save({'status': 'needs review', 'checked_at': None, 'reason': 'repair_deadline', 'counts': {},
+        _save({'status': 'needs review', 'checked_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+               'reason': 'repair_deadline', 'counts': {},
                'repair_error_type': 'RepairDeadline', 'cursors': _previous_cursors(),
                'elapsed_seconds': PASS_SECONDS})
     finally:
@@ -193,7 +178,7 @@ def _save(report):
             json.dump(report, output)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temporary, target)
+        cfg.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -235,7 +220,10 @@ def main():
                 cfg.write_admission()
                 _measure_chunks()
                 plan = index.RepairPlan()
-                current = index.status(repair=plan)
+                known = index.KnownNotes(cfg.STATE / KNOWN)
+                known.reread()
+                current = index.status(repair=plan, known=known)
+                known.save(bool(current.get('inventory_stable')))
                 cursors = _previous_cursors()
                 counts = dict(refreshed=0, removed=0, file_failures=0, vector_passes=0, vector_failures=0, inventory_changed=0)
                 error = None
@@ -247,17 +235,23 @@ def main():
                         os.environ['LOGFIRE_IGNORE_NO_CONFIG'] = '1'
                         from loguru import logger
                         logger.disable('basic_memory')
-                        eligible, manifest = index.inventory(_scan_limit())
+                        eligible, manifest = index.inventory(_scan_limit(), known=known)
                         # The plan was made from one scan; it is only acted on while the folder still matches it.
                         if manifest != current['coverage'].get('manifest_sha256'):
                             counts['inventory_changed'] = 1
                         else:
-                            asyncio.run(_bounded_repair(plan, counts, cursors, frozenset(eligible), manifest))
+                            files = _batch(plan.files, cursors, 'files')
+                            try:
+                                asyncio.run(_bounded_repair(plan, files, counts, cursors, frozenset(eligible), manifest, known))
+                            finally:
+                                # A wrong memory costs a healthy note one repair, never a place in the plan.
+                                known.reread(files)
                     except (Exception, SystemExit) as exc:
                         # Only the kind of failure reaches the receipt. The upstream configuration loader ends with
                         # SystemExit and a message that can quote the configuration; that message is not passed on.
                         error = type(exc).__name__
-                    current = index.status()
+                    current = index.status(known=known)
+                    known.save(bool(current.get('inventory_stable')))
                 # The receipt is written while the watchdog is still armed: storage that stalls here ends the
                 # process like anything else in the pass.
                 _save({

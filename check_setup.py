@@ -87,18 +87,29 @@ def instructions(path, imports=True, depth=0):
     return found
 
 
+def one_block(text):
+    """The text between the markers, or None unless there is exactly one pair in the right order."""
+    if text.count(BEGIN) != 1 or text.count(END) != 1 or text.index(END) < text.index(BEGIN):
+        return None
+    return text[text.index(BEGIN) + len(BEGIN):text.index(END)]
+
+
 def protocol(name, path, release, imports=True):
     text = instructions(path, imports)
-    starts, ends = text.count(BEGIN), text.count(END)
+    starts, ends, block = text.count(BEGIN), text.count(END), one_block(text)
     if starts == 0 and ends == 0:
         return add('FAIL', name, f'no Second Brain block is loaded from {path}')
-    if starts != 1 or ends != 1 or text.index(END) < text.index(BEGIN):
+    if block is None:
         return add('FAIL', name, f'{starts} begin and {ends} end markers loaded from {path}; exactly one pair is required')
+    if not block.strip():
+        return add('FAIL', name, f'the Second Brain block loaded from {path} is empty; run setup again')
     if release:
-        wanted = (release / 'docs/AI-PROTOCOL.md').read_text(encoding='utf-8').strip()
-        actual = text[text.index(BEGIN) + len(BEGIN):text.index(END)].strip()
-        if actual != wanted:
-            return add('FAIL', name, 'block differs from this release; refresh it')
+        digest = support()['text_digest']
+        actual = digest(block)
+        if actual != digest((release / 'docs/AI-PROTOCOL.md').read_text(encoding='utf-8')):
+            if actual in support()['RELEASED']:
+                return add('FAIL', name, 'block is from an earlier release; refresh it')
+            return add('WARN', name, 'block was edited on this device and is kept; compare it with docs/AI-PROTOCOL.md of this release')
     add('PASS', name, 'one block' + (' matching this release' if release else ''))
 
 
@@ -129,8 +140,25 @@ def skill(name, candidates, release):
     if len(real) > 1:
         return add('FAIL', name, 'separate copies: ' + ', '.join(map(str, real.values())))
     path = next(iter(real))
-    if release and path.read_bytes() != (release / 'skills/second-brain/SKILL.md').read_bytes():
-        return add('WARN', name, f'{path} differs from this release (fine if edited on purpose)')
+    text = path.read_text(encoding='utf-8-sig', errors='replace')
+    front = re.match(r'---[ \t]*\n(.*?)^---[ \t]*$', text, re.S | re.M)
+    try:
+        import yaml
+        fields = yaml.safe_load(front[1]) if front else None
+    except (yaml.YAMLError, ValueError):
+        fields = None
+    if not isinstance(fields, dict) or not all(isinstance(fields.get(key), str) and fields[key].strip() for key in ('name', 'description')):
+        return add('FAIL', name, f'{path} has no readable name and description between two --- lines at its start: Codex requires them, and Claude Code cannot tell when to use the skill')
+    digest = support()['text_digest']
+    if release and digest(text) != digest((release / 'skills/second-brain/SKILL.md').read_text(encoding='utf-8')):
+        block = one_block(text)
+        if (BEGIN in text or END in text) and not (block or '').strip():
+            return add('FAIL', name, f'{path} needs exactly one pair of markers with the instructions between them')
+        if digest(text if block is None else block) in support()['RELEASED'] - {digest((release / 'docs/AI-PROTOCOL.md').read_text(encoding='utf-8'))}:
+            return add('FAIL', name, f'{path} is from an earlier release; refresh it')
+        if block is None or digest(block) != digest((release / 'docs/AI-PROTOCOL.md').read_text(encoding='utf-8')):
+            return add('WARN', name, f'{path} differs from this release (fine if edited on purpose)')
+        return add('PASS', name, f'{path}, with your own text around the block')
     add('PASS', name, str(path))
 
 
@@ -144,7 +172,7 @@ def main():
     parser.add_argument('--root', default=str(Path.home() / '.local/share/second-brain'))
     parser.add_argument('--home', default=str(Path.home()))
     parser.add_argument('--clients', default='', help='Comma-separated: ' + ', '.join(CLIENTS))
-    parser.add_argument('--expect-version', help='For example 0.2.20')
+    parser.add_argument('--expect-version', help='For example 0.2.21')
     parser.add_argument('--release', help='Verified release checkout; compares the protocol block and skill with it')
     parser.add_argument('--no-hooks', action='store_true', help='The owner declined Claude Code hooks')
     parser.add_argument('--local-only', action='store_true', help='Notes must have no Git remote on this device')
@@ -219,11 +247,12 @@ def main():
             done = subprocess.run([str(python), str(root / 'app/brain_cli.py'), 'index', 'status'], capture_output=True, text=True,
                                   timeout=600, stdin=subprocess.DEVNULL, check=False,
                                   env={k: v for k, v in os.environ.items() if not k.startswith(('BRAIN_', 'BASIC_MEMORY_'))})
-            state = json.loads(done.stdout).get('status') if done.returncode == 0 else None
-        except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
-            state = None
+            report = json.loads(done.stdout) if done.returncode == 0 else {'reason': f'exit {done.returncode}'}
+            state, reason = report.get('status'), report.get('reason')
+        except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired) as error:
+            state, reason = None, type(error).__name__
         add('PASS' if state == 'verified' else 'WARN', 'search index',
-            str(state) + ('' if state == 'verified' else '; a new index needs a few minutes, otherwise run: brain_cli.py index retry'))
+            str(state) if state == 'verified' else f'{state} ({reason}); see "search index" in section 8 of docs/SETUP-GUIDE.md')
 
     if device.get('role') == 'maintainer':
         # Only the maintainer builds wiki pages. A device with no assistant, or with a run that stopped, says so here.
@@ -272,16 +301,31 @@ def main():
             add('SKIP', 'Claude Code hooks', 'declined by the owner')
         else:
             try:
-                hooks = load_json(home / '.claude/settings.json', home).get('hooks') or {}
-                missing = []
+                settings = load_json(home / '.claude/settings.json', home)
+                hooks = settings.get('hooks') or {}
+                missing, off = [], []
                 for event in ('SessionStart', 'Stop'):
-                    commands = [handler.get('command', '') for entry in hooks.get(event) or [] for handler in entry.get('hooks') or []]
-                    mine = [c for c in commands if 'brain_hooks.py' in c]
-                    parts = [shlex.split(c, posix=os.name != 'nt') for c in mine]
+                    mine = [handler for entry in hooks.get(event) or [] for handler in entry.get('hooks') or []
+                            if 'brain_hooks.py' in handler.get('command', '')]
+                    parts = [shlex.split(handler['command'], posix=os.name != 'nt') for handler in mine if handler.get('type') == 'command']
                     good = [p for p in parts if len(p) == 2 and same(p[0], python) and same(p[1], root / 'app/brain_hooks.py')]
-                    if len(mine) != 1 or len(good) != 1:
+                    if not mine:
+                        off.append(event)
+                    elif len(mine) != 1 or len(good) != 1:
                         missing.append(f'{event}: {len(mine)} found, {len(good)} for this runtime')
-                add('FAIL' if missing else 'PASS', 'Claude Code hooks', '; '.join(missing) or 'SessionStart and Stop, once each')
+                if len(off) == 2:
+                    missing.append('none found')
+                # Setup and updates keep a hook out that was removed here. Without the reminder everything still works;
+                # without the policy a new session may not think of the notes at all.
+                if missing:
+                    add('FAIL', 'Claude Code hooks', '; '.join(missing))
+                elif settings.get('disableAllHooks'):
+                    add('WARN', 'Claude Code hooks', 'set up, but disableAllHooks in ~/.claude/settings.json turns every hook off')
+                elif off == ['SessionStart']:
+                    add('WARN', 'Claude Code hooks', 'Stop, once; the policy at the start of a session is off. To get it back, remove the Stop hook too and run setup again')
+                else:
+                    add('PASS', 'Claude Code hooks', 'SessionStart, once; the reminder at the end of a turn is off' if off else
+                        'SessionStart and Stop, once each')
             except (OSError, ValueError, AttributeError, TypeError):
                 add('FAIL', 'Claude Code hooks', '~/.claude/settings.json unreadable')
     if 'codex' in clients:

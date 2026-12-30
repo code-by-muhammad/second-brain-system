@@ -3,7 +3,7 @@ from __future__ import annotations
 import json, os, sys, re, stat
 from pathlib import Path
 
-VERSION = '0.2.20'
+VERSION = '0.2.21'
 ROOT = Path(os.environ.get('BRAIN_SYSTEM_ROOT', str(Path(__file__).resolve().parents[1]))).resolve()
 DEVICE_PATH = ROOT / 'device.json'
 DEVICE = json.loads(DEVICE_PATH.read_text(encoding='utf-8')) if DEVICE_PATH.exists() else {}
@@ -18,6 +18,15 @@ if PYTHON.name.lower() == 'pythonw.exe': PYTHON = PYTHON.with_name('python.exe')
 def child_options():
     import subprocess
     return {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
+
+def replace(temporary,path):
+    """os.replace that waits a moment: Windows refuses it while a health call reads the file."""
+    import time
+    for attempt in range(4):
+        try:return os.replace(temporary,path)
+        except PermissionError:
+            if attempt==3:raise
+            time.sleep(.05)
 
 def write_admission(hold_id=None):
     """Call after taking the writer's work lock; legacy code has no such gate."""

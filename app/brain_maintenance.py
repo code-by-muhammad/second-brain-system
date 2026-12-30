@@ -12,7 +12,7 @@ def save_status(status):
     path=s.STATE/'maintenance-status.json'
     temp=path.with_suffix('.tmp')
     temp.write_text(json.dumps(status,indent=2),encoding='utf-8')
-    os.replace(temp,path)
+    cfg.replace(temp,path)
 
 LEGACY_WITHHELD_PATH='[withheld; inspect private maintenance status]'
 LEGACY_WITHHELD_DETAIL='Review detail withheld; inspect private maintenance status.'

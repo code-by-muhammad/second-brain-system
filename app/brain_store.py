@@ -317,6 +317,26 @@ def sync_notice():
             f'Saving and searching here still work. Reason: {git[:400]}')
 
 
+def index_receipt():
+    """Result of the last automatic comparison of the index with the notes; empty when there is none with a time."""
+    try:
+        value=bounded_json_file(STATE/'index-reconcile-status.json',8192)
+        value={key:value[key] for key in ('status','checked_at','reason') if isinstance(value.get(key),str)}
+        datetime.fromisoformat(value['checked_at'])-datetime.now(TZ);value['status']
+        return value
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,RecursionError): return {}
+
+def index_coverage():
+    """The last check while it can still be true; an old one, or one of an index that is gone, only as history."""
+    last=index_receipt()
+    if last and (STATE/'memory.db').is_file() and timedelta(minutes=-1)<datetime.now(TZ)-datetime.fromisoformat(last['checked_at'])<timedelta(hours=3): return last
+    return {'status':'not checked',**({'last_check':last} if last else {})}
+
+def earlier(first,second):
+    try: return datetime.fromisoformat(first)<datetime.fromisoformat(second)
+    except (TypeError,ValueError): return False
+
+
 def capture(event_id:str,title:str,outcome:str,source_app:str,source_reference:str,
             project:str='',decisions:list[str]|None=None,next_steps:list[str]|None=None,
             evidence_paths:list[str]|None=None,supersedes:list[str]|None=None,closes:list[str]|None=None):

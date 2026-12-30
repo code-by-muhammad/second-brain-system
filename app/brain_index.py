@@ -4,10 +4,12 @@ No database repair, model loading, source writes or configuration creation.
 Semantic retrieval quality remains a separate acceptance test.
 """
 from __future__ import annotations
-from contextlib import closing
+from contextlib import closing,suppress
 from dataclasses import dataclass, field
 from datetime import datetime,timezone
+from functools import cache
 import hashlib
+import heapq
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -36,6 +38,113 @@ class RepairPlan:
     files: set[str] = field(default_factory=set)
     vectors: set[int] = field(default_factory=set)
     removed: set[str] = field(default_factory=set)
+
+
+@cache
+def _kernel():
+    import ctypes
+    from ctypes import wintypes
+    api=ctypes.WinDLL('kernel32');api.CreateFileW.restype=wintypes.HANDLE
+    api.CreateFileW.argtypes=[wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,wintypes.LPVOID,wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE]
+    api.GetFileInformationByHandleEx.argtypes=[wintypes.HANDLE,ctypes.c_int,wintypes.LPVOID,wintypes.DWORD]
+    api.CloseHandle.argtypes=[wintypes.HANDLE]
+    return api,wintypes.HANDLE(-1).value,ctypes.c_longlong*5
+
+
+def _changed_at(path,info):
+    """When the content or the entry of a file last changed, in nanoseconds; 0 when the volume does not say.
+
+    A program that puts the old time of an edited file back normally leaves this one alone. Windows gives it only through a
+    handle. A handle for the attributes alone is no read, so the antivirus does not hold it up: 12,770 notes took 0.2 s."""
+    if os.name!='nt':return info.st_ctime_ns
+    api,invalid,Basic=_kernel();name=str(path);name=name if name.startswith('\\\\') else '\\\\?\\'+name
+    # FILE_READ_ATTRIBUTES, all sharing, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS and FILE_FLAG_OPEN_REPARSE_POINT
+    handle=api.CreateFileW(name,0x80,7,None,3,0x02200000,None)
+    if handle==invalid:return 0
+    try:
+        basic=Basic()  # FILE_BASIC_INFO: created, read, written, changed, attributes.
+        done=api.GetFileInformationByHandleEx(handle,0,basic,40)
+        return (basic[3]-116_444_736_000_000_000)*100 if done and basic[3] else 0
+    finally:api.CloseHandle(handle)
+
+
+class KnownNotes:
+    """What earlier repair passes read, so that a pass opens only the notes that changed since.
+
+    On Windows every opened file waits for the antivirus: on a PC with 12,760 notes the first scan of a pass alone ran
+    past the time limit, so that nothing was ever repaired. A note counts as unchanged while its size, times and file
+    number are the same. Not every edit moves one of them, so every pass also reads again the 48th part that it has not
+    read for longest. That has its own 30 seconds and happens outside of the scans, so it never takes time from them.
+    index status reads every note."""
+    PARTS=48;SECONDS=30
+    def __init__(self,path):
+        self.path=path;self.seen=set();self.fresh=set();self.changed=False
+        try:value=_json(path,64*1024*1024)
+        except (OSError,ValueError,RecursionError):value={}
+        # Another release may read a note differently, and a damaged file would send healthy notes to the repair.
+        usable=(value.get('version')==cfg.VERSION and value.get('sha256')==self._digest(value)
+                and type(value.get('pass')) is int and isinstance(value.get('notes'),dict)
+                and all(isinstance(row,list) and [type(part) for part in row]==[int,int,int,int,str,bool,str,int] for row in value['notes'].values()))
+        self.rows=value['notes'] if usable else {}
+        self.number=value['pass']+1 if usable else 1
+
+    @staticmethod
+    def _digest(value):
+        return hashlib.sha256(json.dumps([value.get('pass'),value.get('notes')],separators=(',',':')).encode()).hexdigest()
+
+    @staticmethod
+    def facts(path,info):
+        """Taken before the note is read: an edit after that moment changes them."""
+        return [info.st_size,info.st_mtime_ns,_changed_at(path,info),info.st_ino]
+
+    def get(self,relative,facts):
+        self.seen.add(relative)
+        row=self.rows.get(relative)
+        if row is None or row[:4]!=facts:return None
+        return self._note(row)
+
+    @staticmethod
+    def _note(row):return {'sha256':row[4],'bytes':row[0],'empty':row[5],'body_sha256':row[6]}
+
+    def reread(self,names=None):
+        """Read these notes again, or those whose turn it is, and forget what is not so: the next scan reads that itself."""
+        try:
+            if not cfg.VAULT.is_dir():return  # Notes that are away for a while are not forgotten.
+            patterns=_patterns()
+        except (OSError,ValueError):return  # The scan stops at the same place and says why.
+        if names is None:names=heapq.nsmallest(len(self.rows)//self.PARTS+1,self.rows,key=lambda name:(self.rows[name][7],name))
+        until=time.monotonic()+self.SECONDS
+        for name in names:
+            if time.monotonic()>=until:return
+            row=self.rows.get(name);path=cfg.VAULT/name
+            if row is None or name in self.fresh:continue
+            row[7]=self.number;self.changed=True
+            try:
+                # What the scan would not open is not opened here, and what changed is read by the scan itself.
+                if not _permitted(name) or _ignored(path,patterns) or self.facts(path,path.stat())!=row[:4]:continue
+                if _read(path)!=self._note(row):del self.rows[name]
+            except Exception:del self.rows[name]  # It cannot be read now. The scan tries it as well and says so.
+
+    def put(self,relative,facts,note):
+        # A second edit within the same tick of the clock would keep the time: a note is remembered once it is at rest.
+        if any(abs(time.time_ns()-moment)<5_000_000_000 for moment in facts[1:3]):return
+        row=[*facts,note['sha256'],note['empty'],note['body_sha256'],self.number];self.fresh.add(relative)
+        self.rows[relative]=row;self.changed=True
+
+    def save(self,complete):
+        """Kept also after a scan that ran out of time, so that the next pass goes on where this one stopped."""
+        if complete:
+            for relative in self.rows.keys()-self.seen:del self.rows[relative];self.changed=True
+        if not self.changed:return
+        if self.path.is_symlink() or os.path.isjunction(self.path):return
+        temporary=self.path.with_suffix('.tmp')
+        try:
+            value={'version':cfg.VERSION,'pass':self.number,'notes':self.rows}
+            temporary.unlink(missing_ok=True)  # Never write through a link that waits under this name.
+            with temporary.open('x',encoding='utf-8') as out:out.write(json.dumps({**value,'sha256':self._digest(value)},separators=(',',':')))
+            os.replace(temporary,self.path);self.changed=False
+        except OSError:  # The next pass reads more notes, nothing else.
+            with suppress(OSError):temporary.unlink()
 
 
 def _history_path(relative):
@@ -152,7 +261,45 @@ def _offline(stat):
     return bool(getattr(stat,'st_file_attributes',0)&(0x1000|0x40000|0x400000))
 
 
-def inventory(check=lambda:None,scope_counts=None):
+def _permitted(relative):
+    # Recheck paths after the inventory. Missing parents are valid for a deleted
+    # note, but linked directories and offline placeholders are never followed.
+    candidate = cfg.VAULT / _path(relative)
+    for path in (candidate, *candidate.parents):
+        if path == cfg.VAULT:
+            break
+        if path.is_symlink() or path.is_junction():
+            return False
+        try:
+            if _offline(path.lstat()):
+                return False
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return candidate.resolve().is_relative_to(cfg.VAULT)
+
+
+def _ignored(path,patterns):
+    """By a rule for the note or for a folder above it, as a walk through the folders finds it."""
+    from basic_memory.ignore_utils import should_ignore_path
+    return any(should_ignore_path(item,cfg.VAULT,patterns) for item in (path,*path.parents) if cfg.VAULT in item.parents)
+
+
+def _read(path,check=lambda:None):
+    from basic_memory.file_utils import remove_frontmatter
+    checksum=hashlib.sha256(); size=0; empty=True; pieces=[]
+    with path.open('rb') as stream:
+        for block in iter(lambda:stream.read(65536),b''):
+            check()
+            size+=len(block)
+            if size>MAX_NOTE_BYTES: raise IndexAttention('note_size_limit')
+            checksum.update(block); empty=empty and not block.strip();pieces.append(block)
+    try:text=b''.join(pieces).decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
+    except UnicodeError:raise IndexAttention('note_encoding_invalid') from None
+    body=remove_frontmatter(text).replace('\x00','').strip()
+    return {'sha256':checksum.hexdigest(),'bytes':size,'empty':empty,'body_sha256':hashlib.sha256(body.encode()).hexdigest()}
+
+
+def inventory(check=lambda:None,scope_counts=None,known=None):
     from basic_memory.ignore_utils import should_ignore_path
     from basic_memory.index.filesystem import local_relative_path_is_filtered
     patterns=_patterns(); notes={}; total=0; errors=[]
@@ -185,22 +332,14 @@ def inventory(check=lambda:None,scope_counts=None):
             if before.st_size>MAX_NOTE_BYTES: raise IndexAttention('note_size_limit')
             total+=before.st_size
             if total>MAX_TOTAL_BYTES or len(notes)>=MAX_NOTES: raise IndexAttention('inventory_limit')
-            checksum=hashlib.sha256(); size=0; empty=True; pieces=[]
-            with path.open('rb') as stream:
-                for block in iter(lambda:stream.read(65536),b''):
-                    check()
-                    size+=len(block)
-                    if size>MAX_NOTE_BYTES: raise IndexAttention('note_size_limit')
-                    checksum.update(block); empty=empty and not block.strip();pieces.append(block)
+            if known is not None:
+                facts=known.facts(path,before);remembered=known.get(relative,facts)
+                if remembered is not None: notes[relative]=remembered; continue
+            notes[relative]=_read(path,check);size=notes[relative]['bytes']
             after=path.stat()
-            if (before.st_size,before.st_mtime_ns,before.st_ino)!=(after.st_size,after.st_mtime_ns,after.st_ino) or size!=before.st_size:
-                errors.append('source_changed')
-            from basic_memory.file_utils import remove_frontmatter
-            try:text=b''.join(pieces).decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
-            except UnicodeError:raise IndexAttention('note_encoding_invalid') from None
-            body=remove_frontmatter(text).replace('\x00','').strip()
-            notes[relative]={'sha256':checksum.hexdigest(),'bytes':size,'empty':empty,
-                             'body_sha256':hashlib.sha256(body.encode()).hexdigest()}
+            changed=(before.st_size,before.st_mtime_ns,before.st_ino)!=(after.st_size,after.st_mtime_ns,after.st_ino) or size!=before.st_size
+            if changed: errors.append('source_changed')
+            elif known is not None: known.put(relative,facts,notes[relative])
     if errors: raise IndexAttention(sorted(set(errors))[0])
     manifest=hashlib.sha256(json.dumps([(key,row['sha256'],row['bytes']) for key,row in sorted(notes.items())],ensure_ascii=True,separators=(',',':')).encode()).hexdigest()
     return notes,manifest
@@ -321,8 +460,8 @@ def _vectors(conn,project,entities,notes,model,check=lambda:None,*,repair:Repair
             'scope':'persisted derived search rows, chunk fingerprints and vector auxiliary hashes; raw-note semantic interpretation and retrieval quality are separate'}
 
 
-def status(*,deadline=None,repair:RepairPlan|None=None):
-    """No model calls, repair, source writes or DB creation; main DB opened ro."""
+def status(*,deadline=None,repair:RepairPlan|None=None,known:KnownNotes|None=None):
+    """No model calls, repair, source writes or DB creation; main DB opened ro. With known, unchanged notes are not read again."""
     plan=None
     if repair is not None:
         repair.files.clear()
@@ -335,7 +474,7 @@ def status(*,deadline=None,repair:RepairPlan|None=None):
     def check():
         if time.monotonic()>=deadline:raise IndexAttention('status_time_limit')
     try:
-        check();config=configuration();scope_counts={};notes,manifest=inventory(check,scope_counts)
+        check();config=configuration();scope_counts={};notes,manifest=inventory(check,scope_counts,known)
         history_scope=HISTORY_PATTERN in _patterns()
         coverage={'eligible':len(notes),'manifest_sha256':manifest}
         path=cfg.STATE/'memory.db'
@@ -386,7 +525,7 @@ def status(*,deadline=None,repair:RepairPlan|None=None):
                     (project,)).fetchone()[0]
                 vectors=_vectors(conn,project,entities,notes,_model(config),check,repair=plan)
             else:vectors={'status':'disabled; not verified'}
-        _,after=inventory(check)
+        _,after=inventory(check,known=known)
         complete=not any(coverage.get(key) for key in ('missing','extra','stale','duplicates','content_type_mismatches','orphan_search_rows','orphan_vector_chunks'))
         stable=manifest==after
         if repair is not None and plan is not None and stable:

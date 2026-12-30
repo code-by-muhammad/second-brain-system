@@ -48,7 +48,7 @@ The queue followed the file names, so notes with a decision could wait for weeks
 ## Titles, project names and links between milestones
 
 - A capture has its title in the front matter, so the index and Obsidian show it in place of a hash.
-- The owner can keep a list of project names in `02-Areas/AI-Memory/Project-Names.md` (see the README). `brain_context` gives the names as `project_names`, and a capture under another spelling is saved under the one name. A name that is not on the list is saved as given, with a `project_notice` in the receipt.
+- The owner can keep a list of project names in `02-Areas/AI-Memory/Project-Names.md` (see the [reference](REFERENCE.md#project-names)). `brain_context` gives the names as `project_names`, and a capture under another spelling is saved under the one name. A name that is not on the list is saved as given, with a `project_notice` in the receipt.
 - `brain_capture` takes `supersedes` and `closes`: paths of earlier notes that this milestone replaces, or whose next steps are now done. `brain_search` then shows `superseded_by` or `closed_by` on the earlier note.
 - Next steps are plain list items. Nothing ever ticked the task boxes, so every task list counted them as open for ever.
 
