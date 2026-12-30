@@ -252,17 +252,18 @@ def main():
                         os.environ['LOGFIRE_IGNORE_NO_CONFIG'] = '1'
                         from loguru import logger
                         logger.disable('basic_memory')
-                        # The notes of this batch are read again first: no repair on the evidence of a wrong memory. Only
-                        # this batch, so that a long list of changed notes never costs a whole scan.
-                        files = _batch(plan.files, cursors, 'files')
-                        known.forget(files)
                         eligible, manifest = index.inventory(_scan_limit(), known=known)
                         # The plan was made from one scan; it is only acted on while the folder still matches it.
                         if manifest != current['coverage'].get('manifest_sha256'):
                             counts['inventory_changed'] = 1
-                            cursors = _previous_cursors()  # This batch had no turn.
                         else:
-                            asyncio.run(_bounded_repair(plan, files, counts, cursors, frozenset(eligible), manifest, known))
+                            files = _batch(plan.files, cursors, 'files')
+                            try:
+                                asyncio.run(_bounded_repair(plan, files, counts, cursors, frozenset(eligible), manifest, known))
+                            finally:
+                                # Read again below: a wrong memory costs a healthy note one repair, never a place in the
+                                # plan. Not before the repair, which on a slow disk would then never have its turn.
+                                known.recheck(files)
                     except (Exception, SystemExit) as exc:
                         # Only the kind of failure reaches the receipt. The upstream configuration loader ends with
                         # SystemExit and a message that can quote the configuration; that message is not passed on.

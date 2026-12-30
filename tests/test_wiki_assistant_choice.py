@@ -152,7 +152,7 @@ def test_installed_capture_device_becomes_maintainer_only_when_the_notes_have_no
 def test_codex_skill_already_in_the_common_folder_is_kept_current_and_not_doubled(tmp_path,monkeypatch):
     spec=importlib.util.spec_from_file_location('choice_install',SOURCE/'install.py')
     installer=importlib.util.module_from_spec(spec);spec.loader.exec_module(installer);helpers=installer.setup_helpers()
-    home=tmp_path/'home';common=home/'.agents/skills/second-brain';common.mkdir(parents=True);(common/'SKILL.md').write_text('old skill\n')
+    home=tmp_path/'home';common=home/'.agents/skills/second-brain';common.mkdir(parents=True);(common/'SKILL.md').write_bytes(b'old skill\n')
     (home/'.codex').mkdir()
     monkeypatch.setattr(helpers,'desktop_busy',lambda:False)
     monkeypatch.setattr(helpers,'RELEASED',helpers.RELEASED|{helpers.text_digest('old skill')})  # An earlier release wrote it.
@@ -268,9 +268,10 @@ def test_role_change_keeps_a_record_that_was_already_written_and_refuses_beside_
 def test_codex_skill_link_that_leads_nowhere_does_not_become_a_second_copy(tmp_path,monkeypatch):
     spec=importlib.util.spec_from_file_location('choice_install_link',SOURCE/'install.py')
     installer=importlib.util.module_from_spec(spec);spec.loader.exec_module(installer);helpers=installer.setup_helpers()
-    home=tmp_path/'home';common=home/'.agents/skills/second-brain';common.mkdir(parents=True);(common/'SKILL.md').write_text('old skill\n')
+    home=tmp_path/'home';common=home/'.agents/skills/second-brain';common.mkdir(parents=True);(common/'SKILL.md').write_bytes(b'old skill\n')
     own=home/'.codex/skills/second-brain';own.mkdir(parents=True);os.symlink(home/'gone/SKILL.md',own/'SKILL.md')
     monkeypatch.setattr(helpers,'desktop_busy',lambda:False)
+    monkeypatch.setattr(helpers,'RELEASED',helpers.RELEASED|{helpers.text_digest('old skill')})
     result=helpers.plan(tmp_path/'runtime',tmp_path/'python.exe','new protocol',installer._codex_toml_plan,home=home,skill='new skill\n',selected=['codex'])
     assert [row['path'] for row in result['files'] if row['path'].endswith('SKILL.md')]==[str((common/'SKILL.md').resolve())]
     assert (own/'SKILL.md').is_symlink() and not (home/'gone').exists()

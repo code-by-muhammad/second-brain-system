@@ -128,7 +128,7 @@ def test_link_that_leaves_the_home_folder_is_never_written_and_does_not_stop_the
 
 def test_one_shared_skill_copy_is_written_once(owner):
     home,_,_=owner
-    shared=home/'.agents/skills/second-brain';shared.mkdir(parents=True);(shared/'SKILL.md').write_text('old skill\n')
+    shared=home/'.agents/skills/second-brain';shared.mkdir(parents=True);(shared/'SKILL.md').write_bytes(b'old skill\n')
     for client in ('.claude','.codex'):
         (home/client/'skills').mkdir(parents=True);os.symlink(shared,home/client/'skills/second-brain')
     result=plan(owner,selected=['claude-code','codex'])
@@ -250,9 +250,15 @@ def test_windows_line_ends_do_not_make_a_released_block_look_edited(owner):
     assert 'new protocol' in by_path(plan(owner,selected=['claude-code'],refresh=True))[str(path)]['after']
 
 
+def test_a_replaced_skill_keeps_its_line_ends_and_byte_order_mark(owner):
+    home,_,_=owner
+    path=home/'.claude/skills/second-brain/SKILL.md';path.parent.mkdir(parents=True);path.write_bytes(b'\xef\xbb\xbfold skill\r\n')
+    assert by_path(plan(owner,selected=['claude-code'],refresh=True))[str(path)]['after']=='\ufeffnew skill\r\n'
+
+
 def test_a_skill_without_a_block_is_replaced_only_when_a_release_wrote_it(owner):
     home,_,_=owner
-    path=home/'.claude/skills/second-brain/SKILL.md';path.parent.mkdir(parents=True);path.write_text('old skill\n')
+    path=home/'.claude/skills/second-brain/SKILL.md';path.parent.mkdir(parents=True);path.write_bytes(b'old skill\n')
     assert by_path(plan(owner,selected=['claude-code'],refresh=True))[str(path)]['after']=='new skill\n'
     # A block below any other text would be a second set of instructions, for example below an edited skill of v0.2.13.
     for mine in ('my own skill\n',helpers.SKILL_FRONT+'\n# Our brain\n\nThe text of v0.2.13.\n\nMy own line.\n'):

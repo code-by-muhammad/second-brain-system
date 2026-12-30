@@ -65,18 +65,18 @@ def one_pass(notes,monkeypatch):
     return names,run,reconcile
 
 
-def test_a_wrong_memory_is_corrected_and_repairs_nothing(one_pass):
+def test_the_pass_that_repairs_a_note_corrects_a_wrong_memory_of_it(one_pass):
     names,run,reconcile=one_pass;run();known=index.KnownNotes(cfg.STATE/reconcile.KNOWN)
     wrong=max(names);assert wrong not in known.due
     known.rows[wrong][4]='0'*64;known.changed=True;known.save(False)
     report,repaired=run()
-    assert repaired==[] and report['status']=='verified' and report['counts']['inventory_changed']==1
+    assert repaired==[wrong] and report['status']=='verified'
     assert run()[1]==[]
 
 
 def test_many_changed_notes_do_not_keep_a_slow_pass_from_the_repair(one_pass,monkeypatch):
-    """Every pass can open eleven notes before its time is up; twelve do not match the index."""
-    names,run,reconcile=one_pass;monkeypatch.setattr(reconcile,'BATCH_FILES',4)
+    """Every pass can open eleven notes before its time is up; twelve do not match the index and are one batch."""
+    names,run,reconcile=one_pass;assert reconcile.BATCH_FILES>=12
     for number,name in enumerate(names):
         if number<12:(cfg.VAULT/name).write_text(f'Changed {number}.');os.utime(cfg.VAULT/name,ns=(OLD,OLD))
         else:(cfg.VAULT/name).unlink()
@@ -136,6 +136,21 @@ def test_a_slow_disk_never_keeps_a_pass_busy_with_notes_that_did_not_change(note
     assert len(again)>20  # Not the same few each time.
 
 
+def test_a_slow_walk_does_not_stop_the_turns(notes,monkeypatch):
+    """To look at a note takes a second, so the notes at the end are reached after more than 30."""
+    names,_,scan=notes;now=[1.0];again=set()
+    def look(path,info):now[0]+=1;return 0
+    monkeypatch.setattr(index,'_changed_at',look);monkeypatch.setattr(index.time,'monotonic',lambda:now[0]);scan()
+    for _ in range(48):again.update(scan()[1])
+    assert again==set(names)
+
+
+def test_a_note_with_a_future_time_is_not_remembered_while_it_is_written(notes,monkeypatch):
+    names,clock,scan=notes;os.utime(cfg.VAULT/names[3],ns=((HOUR+86_400)*10**9,)*2)
+    monkeypatch.setattr(index,'_changed_at',lambda path,info:(HOUR-1)*10**9 if path.name==Path(names[3]).name else OLD);scan()
+    assert set(json.loads((cfg.STATE/'known.json').read_text())['notes'])==set(names)-{names[3]}
+
+
 def test_notes_from_the_future_are_remembered_too(notes):
     """The clock ran ahead when they were written, or was set back since."""
     names,clock,scan=notes;clock[0]=HOUR-10*86_400;scan()
@@ -153,6 +168,28 @@ def test_a_note_that_another_program_holds_does_not_end_the_pass(notes,monkeypat
     note=cfg.VAULT/names[5];note.write_text('Changed.');os.utime(note,ns=(OLD,OLD))
     monkeypatch.setattr(Path,'open',held)
     result=scan()[0];assert result['status']=='needs attention' and result['error_type']=='PermissionError'
+
+
+def test_a_held_note_that_waits_for_its_repair_does_not_stop_the_repair_of_others(one_pass,monkeypatch):
+    names,run,_=one_pass;run();changed=sorted(names[:2])
+    for name in changed:(cfg.VAULT/name).write_text('Changed.');os.utime(cfg.VAULT/name,ns=(OLD,OLD))
+    run();original=Path.open
+    def hold(self,*args,**kwargs):
+        if self==cfg.VAULT/changed[0]:raise PermissionError(13,'in use')
+        return original(self,*args,**kwargs)
+    monkeypatch.setattr(Path,'open',hold)
+    for _ in range(3):
+        report,repaired=run();assert sorted(repaired)==changed and report['status']=='needs review'
+
+
+def test_a_note_that_stays_held_does_not_stop_the_turns_of_the_others(notes,monkeypatch):
+    names,_,scan=notes;monkeypatch.setattr(index,'_changed_at',lambda path,info:0);scan()
+    held,changed=min(names),max(names);edit_unseen(changed);original=Path.open
+    def hold(self,*args,**kwargs):
+        if self==cfg.VAULT/held:raise PermissionError(13,'in use')
+        return original(self,*args,**kwargs)
+    monkeypatch.setattr(Path,'open',hold)
+    assert any(scan()[2].files=={changed} for _ in range(48))
 
 
 def test_a_memory_that_cannot_be_saved_does_not_end_the_pass(notes):

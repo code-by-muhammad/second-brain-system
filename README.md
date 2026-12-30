@@ -10,7 +10,7 @@ You need Git, [uv](https://docs.astral.sh/uv/getting-started/installation/) 0.9.
 
 1. Open the [latest release](https://github.com/code-by-muhammad/second-brain-system/releases/latest) and copy the command for your system. It downloads the setup script, checks its SHA256 and starts it.
 2. Answer its questions: the notes folder and, for a folder that already has notes, the role of this device.
-3. Read the list at the end. Every line says `PASS`, `WARN`, `FAIL` or `MANUAL`. The device is ready when nothing says `FAIL` and you have done the `MANUAL` lines.
+3. Read the list at the end. Every line says `PASS`, `WARN`, `FAIL` or `MANUAL`. The device is ready when nothing says `FAIL`, you know the reason for every `WARN`, and you have done the `MANUAL` lines.
 
 The same command adds a second device or repairs an incomplete setup. The [setup guide](docs/SETUP-GUIDE.md) explains each step, updates, sync, a restore and the usual problems. You can also give that guide to an assistant with terminal access and let it do the work.
 
@@ -32,7 +32,7 @@ The same command adds a second device or repairs an incomplete setup. The [setup
 | `brain_update_current` | Updates a summary page on the maintainer device, only with sources and only if nobody changed the page in between. |
 | `brain_health` | Reports the state of the service, the index and the sync. |
 
-No other tool is offered. An assistant cannot delete a note. It can save new milestones in `00-Inbox/AI-Captures`. On one device only, the maintainer, it can also update summary pages: the pages in `02-Areas/AI-Memory`, a page `AI-Memory.md` in a folder under `01-Projects`, and `Maps/AI-Context.md`. The wiki in `02-Areas/AI-Memory/Wiki` is refused; only the wiki compiler writes it. An update replaces a summary page as a whole, so keep your own text in other notes. The service itself adds links to new milestones to your daily notes.
+No other tool is offered. An assistant cannot delete a note. It can save new milestones in `00-Inbox/AI-Captures`. On one device only, the maintainer, it can also update summary pages: the pages in `02-Areas/AI-Memory`, a page `AI-Memory.md` in a folder under `01-Projects`, and `Maps/AI-Context.md`. It cannot change the wiki in `02-Areas/AI-Memory/Wiki`: those pages belong to the wiki compiler. An update replaces a summary page as a whole, so keep your own text in other notes. The service itself adds links to new milestones to your daily notes.
 
 ## How it works
 

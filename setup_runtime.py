@@ -806,7 +806,7 @@ def plan(root,python,protocol,toml_plan,*,home=None,selected=None,refresh=False,
                     if old.strip() and text_digest(old) not in RELEASED|{text_digest(protocol)}:
                         raise ClientSkip('edited_block','The instruction block was edited here and is kept as it is. Compare it with docs/AI-PROTOCOL.md of this release: '+str(path))
                     after=content[:first]+block+content[last+len(END):]
-                elif kind=='skill' and (not content.strip() or text_digest(content) in RELEASED):after=skill
+                elif kind=='skill' and (not content.strip() or text_digest(content) in RELEASED):after=skill.replace('\n',line)
                 elif kind=='skill':
                     # The skills up to v0.2.13 had no markers. A block below an edited one would be a second set of instructions.
                     raise ClientSkip('edited_block','This skill has no instruction block and is not the text of a release, so it is kept as it is. Move it away, run setup again, and put your own lines back below the END line: '+str(path))

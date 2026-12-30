@@ -75,10 +75,10 @@ class KnownNotes:
     past the time limit, so that nothing was ever repaired. A note counts as unchanged while its size, times and file
     number are the same. Some volumes keep no time of the last change. So that an edit which kept the rest is found there
     too, every pass reads again the 48th part that it has not read for longest, for at most 30 seconds, and the pass that
-    repairs a note forgets it. index status reads every note."""
+    repairs a note reads it again. index status reads every note."""
     PARTS=48;SECONDS=30
     def __init__(self,path):
-        self.path=path;self.seen=set();self.fresh=set();self.changed=False;self.until=time.monotonic()+self.SECONDS
+        self.path=path;self.seen=set();self.fresh=set();self.changed=False;self.until=None
         try:value=_json(path,64*1024*1024)
         except (OSError,ValueError,RecursionError):value={}
         # Another release may read a note differently, and a damaged file would send healthy notes to the repair.
@@ -102,18 +102,25 @@ class KnownNotes:
         if row is None or row[:4]!=facts:return None
         return {'sha256':row[4],'bytes':row[0],'empty':row[5],'body_sha256':row[6]}
 
-    def again(self,relative):return relative in self.due and relative not in self.fresh and time.monotonic()<self.until
+    def again(self,relative):
+        if relative not in self.due or relative in self.fresh:return False
+        # The time starts with the first one, so that every pass reads one however long the way to it is.
+        if self.until is None:self.until=time.monotonic()+self.SECONDS
+        return time.monotonic()<self.until
 
     def put(self,relative,facts,note):
         # A second edit within the same tick of the clock would keep the time: a note is remembered once it is at rest.
-        if abs(time.time_ns()-max(facts[1:3]))<5_000_000_000:return
+        if any(abs(time.time_ns()-moment)<5_000_000_000 for moment in facts[1:3]):return
         row=[*facts,note['sha256'],note['empty'],note['body_sha256'],self.number];self.fresh.add(relative)
         self.rows[relative]=row;self.changed=True
 
-    def forget(self,relatives):
-        for relative in relatives:
-            self.fresh.discard(relative)
-            if self.rows.pop(relative,None) is not None:self.changed=True
+    def later(self,relative):
+        """It could not be read now. It gives its turn away, so that one held note never stops the others."""
+        self.rows[relative][7]=self.number;self.changed=True
+
+    def recheck(self,relatives):
+        """It is the turn of these notes now. Those that this pass read itself need none."""
+        self.due=set(relatives);self.until=None
 
     def save(self,complete):
         """Kept also after a scan that ran out of time, so that the next pass goes on where this one stopped."""
@@ -286,7 +293,7 @@ def inventory(check=lambda:None,scope_counts=None,known=None):
             try:stream=path.open('rb')
             except PermissionError:  # Another program holds it. Nothing says that it changed, so it waits for its next turn.
                 if remembered is None: raise
-                notes[relative]=remembered; continue
+                known.later(relative);notes[relative]=remembered; continue
             with stream:
                 for block in iter(lambda:stream.read(65536),b''):
                     check()
