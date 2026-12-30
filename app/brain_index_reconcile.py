@@ -20,9 +20,9 @@ REPAIR_SECONDS = 240
 # Cancelling the repair cannot stop model work already handed to a thread, and the process would wait for it
 # while holding the index lock. Past this grace the process ends itself; SQLite rolls an open write back.
 EXIT_GRACE_SECONDS = 60
-# One pass is two coverage scans, one inventory and the repair. The scans carry their own limit; this is
-# the sum, after which the process ends itself whatever it is waiting on, so its locks cannot stay held.
-PASS_SECONDS = 3 * index.MAX_STATUS_SECONDS + REPAIR_SECONDS + EXIT_GRACE_SECONDS
+# One pass is two coverage scans, one inventory, the repair and two short rereads. Each carries its own limit; this
+# is the sum, after which the process ends itself whatever it is waiting on, so its locks cannot stay held.
+PASS_SECONDS = 3 * index.MAX_STATUS_SECONDS + 2 * index.KnownNotes.SECONDS + REPAIR_SECONDS + EXIT_GRACE_SECONDS
 RECEIPT_GRACE_SECONDS = 5
 RECEIPT = 'index-reconcile-status.json'
 KNOWN = 'index-known-notes.json'
@@ -239,6 +239,7 @@ def main():
                 _measure_chunks()
                 plan = index.RepairPlan()
                 known = index.KnownNotes(cfg.STATE / KNOWN)
+                known.reread()
                 current = index.status(repair=plan, known=known)
                 known.save(bool(current.get('inventory_stable')))
                 cursors = _previous_cursors()
@@ -261,9 +262,8 @@ def main():
                             try:
                                 asyncio.run(_bounded_repair(plan, files, counts, cursors, frozenset(eligible), manifest, known))
                             finally:
-                                # Read again below: a wrong memory costs a healthy note one repair, never a place in the
-                                # plan. Not before the repair, which on a slow disk would then never have its turn.
-                                known.recheck(files)
+                                # A wrong memory costs a healthy note one repair, never a place in the plan.
+                                known.reread(files)
                     except (Exception, SystemExit) as exc:
                         # Only the kind of failure reaches the receipt. The upstream configuration loader ends with
                         # SystemExit and a message that can quote the configuration; that message is not passed on.

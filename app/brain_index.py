@@ -73,19 +73,18 @@ class KnownNotes:
 
     On Windows every opened file waits for the antivirus: on a PC with 12,760 notes the first scan of a pass alone ran
     past the time limit, so that nothing was ever repaired. A note counts as unchanged while its size, times and file
-    number are the same. Some volumes keep no time of the last change. So that an edit which kept the rest is found there
-    too, every pass reads again the 48th part that it has not read for longest, for at most 30 seconds, and the pass that
-    repairs a note reads it again. index status reads every note."""
+    number are the same. Not every edit moves one of them, so every pass also reads again the 48th part that it has not
+    read for longest. That has its own 30 seconds and happens outside of the scans, so it never takes time from them.
+    index status reads every note."""
     PARTS=48;SECONDS=30
     def __init__(self,path):
-        self.path=path;self.seen=set();self.fresh=set();self.changed=False;self.until=None
+        self.path=path;self.seen=set();self.fresh=set();self.changed=False
         try:value=_json(path,64*1024*1024)
         except (OSError,ValueError,RecursionError):value={}
         # Another release may read a note differently, and a damaged file would send healthy notes to the repair.
         usable=value.get('version')==cfg.VERSION and value.get('sha256')==self._digest(value)
         self.rows=value['notes'] if usable else {}
         self.number=value['pass']+1 if usable else 1
-        self.due=set(heapq.nsmallest(len(self.rows)//self.PARTS+1,self.rows,key=lambda name:(self.rows[name][7],name)))
 
     @staticmethod
     def _digest(value):
@@ -100,27 +99,32 @@ class KnownNotes:
         self.seen.add(relative)
         row=self.rows.get(relative)
         if row is None or row[:4]!=facts:return None
-        return {'sha256':row[4],'bytes':row[0],'empty':row[5],'body_sha256':row[6]}
+        return self._note(row)
 
-    def again(self,relative):
-        if relative not in self.due or relative in self.fresh:return False
-        # The time starts with the first one, so that every pass reads one however long the way to it is.
-        if self.until is None:self.until=time.monotonic()+self.SECONDS
-        return time.monotonic()<self.until
+    @staticmethod
+    def _note(row):return {'sha256':row[4],'bytes':row[0],'empty':row[5],'body_sha256':row[6]}
+
+    def reread(self,names=None):
+        """Read these notes again, or those whose turn it is, and forget what is not so: the next scan reads that itself."""
+        if names is None:names=heapq.nsmallest(len(self.rows)//self.PARTS+1,self.rows,key=lambda name:(self.rows[name][7],name))
+        until=time.monotonic()+self.SECONDS
+        for name in names:
+            if time.monotonic()>=until:return
+            row=self.rows.get(name);path=cfg.VAULT/name
+            if row is None or name in self.fresh:continue
+            row[7]=self.number;self.changed=True  # Also when it cannot be read now: one note never stops the others.
+            try:
+                info=path.stat(follow_symlinks=False)
+                if _offline(info) or self.facts(path,info)!=row[:4]:continue  # The scan sees that by itself.
+                if _read(path)!=self._note(row):del self.rows[name]
+            except OSError:pass
+            except Exception:del self.rows[name]  # It is no readable note any more. The scan reads it and says so.
 
     def put(self,relative,facts,note):
         # A second edit within the same tick of the clock would keep the time: a note is remembered once it is at rest.
         if any(abs(time.time_ns()-moment)<5_000_000_000 for moment in facts[1:3]):return
         row=[*facts,note['sha256'],note['empty'],note['body_sha256'],self.number];self.fresh.add(relative)
         self.rows[relative]=row;self.changed=True
-
-    def later(self,relative):
-        """It could not be read now. It gives its turn away, so that one held note never stops the others."""
-        self.rows[relative][7]=self.number;self.changed=True
-
-    def recheck(self,relatives):
-        """It is the turn of these notes now. Those that this pass read itself need none."""
-        self.due=set(relatives);self.until=None
 
     def save(self,complete):
         """Kept also after a scan that ran out of time, so that the next pass goes on where this one stopped."""
@@ -252,6 +256,21 @@ def _offline(stat):
     return bool(getattr(stat,'st_file_attributes',0)&(0x1000|0x40000|0x400000))
 
 
+def _read(path,check=lambda:None):
+    from basic_memory.file_utils import remove_frontmatter
+    checksum=hashlib.sha256(); size=0; empty=True; pieces=[]
+    with path.open('rb') as stream:
+        for block in iter(lambda:stream.read(65536),b''):
+            check()
+            size+=len(block)
+            if size>MAX_NOTE_BYTES: raise IndexAttention('note_size_limit')
+            checksum.update(block); empty=empty and not block.strip();pieces.append(block)
+    try:text=b''.join(pieces).decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
+    except UnicodeError:raise IndexAttention('note_encoding_invalid') from None
+    body=remove_frontmatter(text).replace('\x00','').strip()
+    return {'sha256':checksum.hexdigest(),'bytes':size,'empty':empty,'body_sha256':hashlib.sha256(body.encode()).hexdigest()}
+
+
 def inventory(check=lambda:None,scope_counts=None,known=None):
     from basic_memory.ignore_utils import should_ignore_path
     from basic_memory.index.filesystem import local_relative_path_is_filtered
@@ -285,31 +304,14 @@ def inventory(check=lambda:None,scope_counts=None,known=None):
             if before.st_size>MAX_NOTE_BYTES: raise IndexAttention('note_size_limit')
             total+=before.st_size
             if total>MAX_TOTAL_BYTES or len(notes)>=MAX_NOTES: raise IndexAttention('inventory_limit')
-            remembered=None
             if known is not None:
                 facts=known.facts(path,before);remembered=known.get(relative,facts)
-                if remembered is not None and not known.again(relative): notes[relative]=remembered; continue
-            checksum=hashlib.sha256(); size=0; empty=True; pieces=[]
-            try:stream=path.open('rb')
-            except PermissionError:  # Another program holds it. Nothing says that it changed, so it waits for its next turn.
-                if remembered is None: raise
-                known.later(relative);notes[relative]=remembered; continue
-            with stream:
-                for block in iter(lambda:stream.read(65536),b''):
-                    check()
-                    size+=len(block)
-                    if size>MAX_NOTE_BYTES: raise IndexAttention('note_size_limit')
-                    checksum.update(block); empty=empty and not block.strip();pieces.append(block)
+                if remembered is not None: notes[relative]=remembered; continue
+            notes[relative]=_read(path,check);size=notes[relative]['bytes']
             after=path.stat()
             changed=(before.st_size,before.st_mtime_ns,before.st_ino)!=(after.st_size,after.st_mtime_ns,after.st_ino) or size!=before.st_size
             if changed: errors.append('source_changed')
-            from basic_memory.file_utils import remove_frontmatter
-            try:text=b''.join(pieces).decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n')
-            except UnicodeError:raise IndexAttention('note_encoding_invalid') from None
-            body=remove_frontmatter(text).replace('\x00','').strip()
-            notes[relative]={'sha256':checksum.hexdigest(),'bytes':size,'empty':empty,
-                             'body_sha256':hashlib.sha256(body.encode()).hexdigest()}
-            if known is not None and not changed: known.put(relative,facts,notes[relative])
+            elif known is not None: known.put(relative,facts,notes[relative])
     if errors: raise IndexAttention(sorted(set(errors))[0])
     manifest=hashlib.sha256(json.dumps([(key,row['sha256'],row['bytes']) for key,row in sorted(notes.items())],ensure_ascii=True,separators=(',',':')).encode()).hexdigest()
     return notes,manifest

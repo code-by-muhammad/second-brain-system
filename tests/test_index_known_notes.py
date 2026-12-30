@@ -28,7 +28,7 @@ def notes(brain,monkeypatch):
     monkeypatch.setattr(Path,'open',record)
     def scan(**options):
         """One pass: its result and the notes that it opened."""
-        opened.clear();known=index.KnownNotes(cfg.STATE/'known.json');plan=index.RepairPlan()
+        opened.clear();known=index.KnownNotes(cfg.STATE/'known.json');known.reread();plan=index.RepairPlan()
         result=index.status(known=known,repair=plan,**options);known.save(bool(result.get('inventory_stable')))
         return result,sorted(opened),plan
     return names,clock,scan
@@ -67,7 +67,7 @@ def one_pass(notes,monkeypatch):
 
 def test_the_pass_that_repairs_a_note_corrects_a_wrong_memory_of_it(one_pass):
     names,run,reconcile=one_pass;run();known=index.KnownNotes(cfg.STATE/reconcile.KNOWN)
-    wrong=max(names);assert wrong not in known.due
+    wrong=max(names)  # Not the one whose turn it is.
     known.rows[wrong][4]='0'*64;known.changed=True;known.save(False)
     report,repaired=run()
     assert repaired==[wrong] and report['status']=='verified'
@@ -88,6 +88,18 @@ def test_many_changed_notes_do_not_keep_a_slow_pass_from_the_repair(one_pass,mon
     done=set()
     for _ in range(6):done.update(run()[1])
     assert done==set(names[:12])
+
+
+def test_the_turns_take_no_time_from_the_scans(one_pass,monkeypatch):
+    """Two walks through the folder take 104 of the 120 seconds, and to open one note takes 20."""
+    names,run,reconcile=one_pass;run();now=[1.0];original=Path.open
+    (cfg.VAULT/names[7]).write_text('Changed.');os.utime(cfg.VAULT/names[7],ns=(OLD,OLD))
+    def look(path,info):now[0]+=1.3;return path.stat().st_ctime_ns//10**9 if path.name==Path(names[7]).name else 0
+    def slow(self,*args,**kwargs):
+        if self.suffix=='.md':now[0]+=20
+        return original(self,*args,**kwargs)
+    monkeypatch.setattr(index,'_changed_at',look);monkeypatch.setattr(index.time,'monotonic',lambda:now[0]);monkeypatch.setattr(Path,'open',slow)
+    assert any(run()[1]==[names[7]] for _ in range(48))
 
 
 def test_a_damaged_memory_or_one_of_another_release_is_not_used(notes,monkeypatch):
@@ -122,6 +134,12 @@ def test_without_a_change_time_such_an_edit_is_found_in_48_passes_at_any_hour(no
     assert any(found) and found[-1]  # Once it was read, it stays known as changed.
 
 
+def test_a_note_that_became_unreadable_unseen_ends_in_the_receipt(one_pass,monkeypatch):
+    names,run,_=one_pass;monkeypatch.setattr(index,'_changed_at',lambda path,info:0);run()
+    note=cfg.VAULT/min(names);size=note.stat().st_size;note.write_bytes(b'---\n'+b'x'*(size-4));os.utime(note,ns=(OLD,OLD))
+    assert run()[0]['status']=='needs attention'
+
+
 def test_a_slow_disk_never_keeps_a_pass_busy_with_notes_that_did_not_change(notes,monkeypatch):
     """Nine notes are due in each pass, and to open one takes 50 seconds of the 120."""
     names,_,scan=notes;scan();monkeypatch.setattr(index.KnownNotes,'PARTS',5)
@@ -133,7 +151,7 @@ def test_a_slow_disk_never_keeps_a_pass_busy_with_notes_that_did_not_change(note
     for _ in names:
         result,opened,_=scan();again.update(opened)
         assert result['status']=='verified' and len(opened)<=1
-    assert len(again)>20  # Not the same few each time.
+    assert again==set(names)  # Not the same few each time.
 
 
 def test_a_slow_walk_does_not_stop_the_turns(notes,monkeypatch):
