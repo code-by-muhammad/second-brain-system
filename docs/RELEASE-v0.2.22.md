@@ -2,15 +2,13 @@
 
 A save gets its turn while the background work reads, and on Windows that work no longer waits at the back of the queue for the disk. Basic Memory stays pinned to **0.23.2** and no dependency changes. See the [v0.2.21 changes](RELEASE-v0.2.21.md).
 
-## A save waits for one write, not for a whole pass
+## A save no longer waits while the maintenance pass reads
 
 Every quarter of an hour the maintenance pass links new milestones to the daily notes, looks for summary pages whose sources changed, and synchronizes with Git. It held the lock that a save needs for the whole of the first two steps. On a PC with 12,830 notes these two steps open about 25,000 files. When the disk was busy a pass took up to 20 minutes, and `brain_capture` gives up after 100 seconds.
 
-The pass now reads without the lock. It takes the lock to write: for the entries that a daily note does not have yet, after it has read that note again. The daily note, the entry and the review messages are the same as before, and an entry that arrives in the meantime is not added twice. Who may write is asked again before the first entry.
+The pass now reads without the lock, and it reads each daily note once instead of once for every milestone in it. It takes the lock only for milestones that have no entry in their daily note. Then it asks again who may write, and reads the milestone and the daily note again before it adds the entry. So an entry that arrived in the meantime is not added twice, and a title that you corrected in the meantime is the one that is used. The entries and the list of pages to review are the same as before.
 
-Measured on that PC with the same notes and nothing new to link: the old pass held the lock for at least 45 seconds, the new one for 0.2 seconds, or 5 when the disk had to be read, to look for finished private files of the wiki compiler that it may remove. Both reported the same 2,524 pages for review.
-
-A pass now also reads each daily note once instead of once for every milestone in it.
+Measured on that PC with the same notes and nothing new to link: the old pass held the lock for 47 seconds, the new one for 0.4 seconds, or 5 when the disk had to be read, to look for finished private files of the wiki compiler that it may remove. Both gave the same list of 2,531 reviews. To link 200 new milestones took 4 seconds in a test folder.
 
 ## Normal disk priority for the background work on Windows
 
@@ -28,7 +26,7 @@ The index check gained the most. It also reads the index file in one go at its s
 
 ## A note that another program has open
 
-Windows refuses to replace a file while another program reads it. A save and the wiki compiler now try up to four times, 50 milliseconds apart, as the status files do since v0.2.21. After each wait they look at the file again, so an edit that an editor saved in that moment stays, and the save is refused as before.
+Windows refuses to replace a file while another program reads it. A save, the wiki log and the status files now try again for up to two seconds. Before each further try they look at the note again, so an edit or a new spelling of its name that somebody saved in that moment stays, and the save is refused as before.
 
 ## Upgrade
 
@@ -36,6 +34,8 @@ Place the verified, locally tagged checkout at `<runtime>/releases/v0.2.22` and 
 
 ## Limits
 
-- Git synchronization still holds the lock while it commits and merges, and the wiki compiler while it publishes a batch. On that PC a whole synchronization took 12 seconds.
+- The pass holds the lock while it links all new milestones, Git synchronization while it commits and merges, and the wiki compiler while it publishes a batch. On that PC a whole synchronization took 12 seconds.
+- When other programs have pushed the index out of the file cache, each index check reads all of it again, 2.1 GB on that PC. It does not when less memory than that is free.
+- A save is still refused when another program keeps the note open for longer than two seconds (Windows).
 - A summary page that is saved at the moment the pass compares it with its sources can be listed for review once. The next pass looks again.
 - The Pillow exception still ends on 23 January 2027.

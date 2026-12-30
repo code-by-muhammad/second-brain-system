@@ -20,16 +20,18 @@ def child_options():
     return {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
 
 def replace(temporary,path,check=lambda:None):
-    """os.replace that waits a moment: Windows refuses it while another process has the file open.
+    """os.replace that tries for two seconds: Windows refuses it while another process has the file open.
 
-    check runs after each wait and raises when the file is no longer the one to replace: the other process may have
-    been an editor that saved it."""
+    To open and read one note can take most of a second on a busy disk. check runs before each further try and raises
+    when the file is no longer the one to replace: the other process may have been an editor that saved it."""
     import time
-    for attempt in range(4):
-        try:return os.replace(temporary,path)
+    for attempt in range(40):
+        try:
+            if attempt:check()
+            return os.replace(temporary,path)
         except PermissionError:
-            if attempt==3:raise
-            time.sleep(.05);check()
+            if attempt==39:raise
+            time.sleep(.05)
 
 def write_admission(hold_id=None):
     """Call after taking the writer's work lock; legacy code has no such gate."""

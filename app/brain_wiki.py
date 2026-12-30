@@ -1398,7 +1398,7 @@ def _stream_publish(write,payload=None):
             else: stream.write(write['text'].encode('utf-8'))
             stream.flush(); os.fsync(stream.fileno())
         def unchanged():
-            if _current_hash(target)!=write['before']: raise _publication_conflict(write['path'])
+            if _current_hash(_publication_target(write['path']))!=write['before']: raise _publication_conflict(write['path'])
         unchanged()
         if archive:
             # Atomic create-only: never overwrite an independently created file.

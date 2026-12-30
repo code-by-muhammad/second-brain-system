@@ -196,6 +196,15 @@ def test_a_place_that_sqlite_holds_does_not_end_the_read_ahead(index_file):
 
 
 @windows
+@pytest.mark.parametrize('kind', ['islink', 'isjunction'])
+def test_the_read_ahead_does_not_follow_a_link(index_file, monkeypatch, kind):
+    path, read = index_file
+    monkeypatch.setattr(os.path, kind, lambda _: True)
+    read_ahead(path)
+    assert read == []
+
+
+@windows
 def test_the_read_ahead_leaves_a_small_computer_alone(index_file, monkeypatch):
     path, read = index_file
     monkeypatch.setattr(brain_process.psutil, 'virtual_memory', lambda: SimpleNamespace(available=path.stat().st_size - 1))

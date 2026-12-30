@@ -8,9 +8,9 @@ What changed for the people who use this software, newest version first. Each ve
 
 ### Fixed
 
-- A save no longer waits for a whole maintenance pass. On a PC with a busy disk a pass took up to 20 minutes, and a save in that time was refused after 100 seconds.
+- A save no longer waits while a maintenance pass reads the notes. On a PC with a busy disk a pass took up to 20 minutes, and a save in that time was refused after 100 seconds.
 - On Windows the background passes no longer run at the low disk priority that Task Scheduler gives them. On a busy PC the check of the search index took 14 seconds instead of running out of time.
-- A save no longer fails because another program has the same note open at that moment (Windows).
+- A save tries again for up to two seconds when another program has the same note open (Windows). It failed at once.
 
 ## v0.2.21 - 2026-12-30
 

@@ -823,7 +823,7 @@ def leave_low_priority(cpu=False):
     try:
         if cpu:me.nice(psutil.NORMAL_PRIORITY_CLASS)
         me.ionice(psutil.IOPRIO_NORMAL)
-    except psutil.Error:pass
+    except (psutil.Error,OSError):pass
     kernel=ctypes.WinDLL('kernel32');kernel.GetCurrentProcess.restype=wt.HANDLE
     # ProcessMemoryPriority, MEMORY_PRIORITY_NORMAL: pages of a low priority process leave the file cache first.
     kernel.SetProcessInformation(wt.HANDLE(kernel.GetCurrentProcess()),0,ctypes.byref(wt.ULONG(5)),4)
@@ -846,6 +846,7 @@ def start_read_ahead(path):
 
 def _read_ahead(path):
     try:
+        if os.path.islink(path) or os.path.isjunction(path):return  # The index is never a link; its readers refuse one.
         size=os.path.getsize(path)
         # Reading more than fits would push out what it has just brought in.
         if psutil.virtual_memory().available<size:return

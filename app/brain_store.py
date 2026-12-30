@@ -225,10 +225,10 @@ def _write(p:Path,text:str,kind:str,expected_sha256:str|None=None):
             with os.fdopen(fd,'wb') as f: f.write(raw); f.flush(); os.fsync(f.fileno())
             # Includes the staging/fsync window; this is a cooperative editor
             # guard, not OS-level compare-and-swap against arbitrary editors.
-            safe_path(p.relative_to(VAULT).as_posix())
-            if _existing_write_path(p).relative_to(VAULT).as_posix()!=p.relative_to(VAULT).as_posix():
-                raise ValueError('Concurrent path spelling change detected; original preserved.')
             def unchanged():
+                safe_path(p.relative_to(VAULT).as_posix())
+                if _existing_write_path(p).relative_to(VAULT).as_posix()!=p.relative_to(VAULT).as_posix():
+                    raise ValueError('Concurrent path spelling change detected; original preserved.')
                 current=_note_bytes(p) if p.exists() else None
                 if current!=old:raise ValueError('Concurrent change detected. Read the current note and merge before retrying.')
             unchanged()
