@@ -48,7 +48,6 @@ async def _repair(plan, files, counts, cursors, eligible, manifest, known):
     brain_index_worker.install_search_refresh()  # The repair indexes in this process.
     from basic_memory import db
     from basic_memory.config import ConfigManager
-    from basic_memory.ignore_utils import should_ignore_path
     from basic_memory.index.local_dependencies import build_local_index_project_dependencies
     from basic_memory.index.local_project import LocalProjectIndexDeletePathVerifier
     from basic_memory.indexing.project_index_maintenance import (
@@ -100,7 +99,7 @@ async def _repair(plan, files, counts, cursors, eligible, manifest, known):
         patterns = index._patterns()
         for path in dict.fromkeys((*files, *followups)):
             try:
-                if not index._permitted(path) or should_ignore_path(cfg.VAULT / path, cfg.VAULT, patterns):
+                if not index._permitted(path) or index._ignored(cfg.VAULT / path, patterns):
                     continue
                 # This pinned indexer also refreshes FTS for unchanged file SHA.
                 result = await runtime.file_indexer.index_file(path, source='local-index-reconcile')

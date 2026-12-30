@@ -175,54 +175,33 @@ def test_notes_from_the_future_are_remembered_too(notes):
     assert len(scan()[1])==1
 
 
-def test_a_note_that_another_program_holds_does_not_end_the_pass(notes,monkeypatch):
-    names,_,scan=notes;scan();original=Path.open
-    def held(self,*args,**kwargs):
-        if self.suffix=='.md':raise PermissionError(13,'in use')
+@pytest.mark.parametrize('error',[OSError(5,'input/output error'),PermissionError(13,'in use, denied, or a bad sector on Windows')])
+def test_a_note_that_cannot_be_read_is_not_verified_from_memory(notes,monkeypatch,error):
+    names,_,scan=notes;monkeypatch.setattr(index,'_changed_at',lambda path,info:0);scan();original=Path.open
+    def broken(self,*args,**kwargs):
+        if self==cfg.VAULT/min(names):raise error
         return original(self,*args,**kwargs)
     with monkeypatch.context() as other:
-        other.setattr(Path,'open',held);assert scan()[0]['status']=='verified'
-    # One that changed cannot be judged without its text.
-    note=cfg.VAULT/names[5];note.write_text('Changed.');os.utime(note,ns=(OLD,OLD))
-    monkeypatch.setattr(Path,'open',held)
-    result=scan()[0];assert result['status']=='needs attention' and result['error_type']=='PermissionError'
+        other.setattr(Path,'open',broken)
+        for _ in range(2):assert scan()[0]['error_type']==type(error).__name__
+    assert scan()[0]['status']=='verified'
 
 
-def test_a_held_note_that_waits_for_its_repair_does_not_stop_the_repair_of_others(one_pass,monkeypatch):
-    names,run,_=one_pass;run();changed=sorted(names[:2])
-    for name in changed:(cfg.VAULT/name).write_text('Changed.');os.utime(cfg.VAULT/name,ns=(OLD,OLD))
-    run();original=Path.open
-    def hold(self,*args,**kwargs):
-        if self==cfg.VAULT/changed[0]:raise PermissionError(13,'in use')
-        return original(self,*args,**kwargs)
-    monkeypatch.setattr(Path,'open',hold)
-    for _ in range(3):
-        report,repaired=run();assert sorted(repaired)==changed and report['status']=='needs review'
-
-
-def test_a_note_that_stays_held_does_not_stop_the_turns_of_the_others(notes,monkeypatch):
-    names,_,scan=notes;monkeypatch.setattr(index,'_changed_at',lambda path,info:0);scan()
-    held,changed=min(names),max(names);edit_unseen(changed);original=Path.open
-    def hold(self,*args,**kwargs):
-        if self==cfg.VAULT/held:raise PermissionError(13,'in use')
-        return original(self,*args,**kwargs)
-    monkeypatch.setattr(Path,'open',hold)
-    assert any(scan()[2].files=={changed} for _ in range(48))
-
-
-def test_a_note_that_the_disk_cannot_read_is_not_verified_from_memory(notes,monkeypatch):
-    names,_,scan=notes;scan();original=Path.open
+def test_a_notes_folder_that_cannot_be_reached_ends_in_the_receipt(one_pass,monkeypatch):
+    _,run,_=one_pass;run();original=Path.is_dir
     def broken(self,*args,**kwargs):
-        if self==cfg.VAULT/min(names):raise OSError(5,'input/output error')
+        if self==cfg.VAULT:raise OSError(5,'input/output error')
         return original(self,*args,**kwargs)
-    monkeypatch.setattr(Path,'open',broken)
-    assert scan()[0]['status']=='needs attention'
+    monkeypatch.setattr(Path,'is_dir',broken)
+    assert run()[0]['status']=='needs attention'
 
 
 def test_the_turns_open_only_what_a_scan_would_open(notes,tmp_path):
     names,_,scan=notes;scan()
-    (cfg.VAULT/'.gitignore').write_text(Path(min(names)).name+'\n')
-    assert scan()[1]==[]
+    for rule in (Path(min(names)).name,'/01-Projects'):  # The note, or a folder above it.
+        (cfg.VAULT/'.gitignore').write_text(rule+'\n')
+        assert scan()[1]==[]
+        (cfg.VAULT/'.gitignore').unlink();scan();scan()
     folder=(cfg.VAULT/names[0]).parent;outside=tmp_path/'outside';folder.rename(outside)
     if os.name=='nt':import _winapi;_winapi.CreateJunction(str(outside),str(folder))
     else:folder.symlink_to(outside,target_is_directory=True)

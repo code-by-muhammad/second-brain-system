@@ -106,23 +106,22 @@ class KnownNotes:
 
     def reread(self,names=None):
         """Read these notes again, or those whose turn it is, and forget what is not so: the next scan reads that itself."""
-        from basic_memory.ignore_utils import should_ignore_path
-        try:patterns=_patterns()
+        try:
+            if not cfg.VAULT.is_dir():return  # Notes that are away for a while are not forgotten.
+            patterns=_patterns()
         except (OSError,ValueError):return  # The scan stops at the same place and says why.
-        if not cfg.VAULT.is_dir():return  # As above: notes that are away for a while are not forgotten.
         if names is None:names=heapq.nsmallest(len(self.rows)//self.PARTS+1,self.rows,key=lambda name:(self.rows[name][7],name))
         until=time.monotonic()+self.SECONDS
         for name in names:
             if time.monotonic()>=until:return
             row=self.rows.get(name);path=cfg.VAULT/name
             if row is None or name in self.fresh:continue
-            row[7]=self.number;self.changed=True  # Also when it cannot be read now: one note never stops the others.
+            row[7]=self.number;self.changed=True
             try:
                 # What the scan would not open is not opened here, and what changed is read by the scan itself.
-                if not _permitted(name) or should_ignore_path(path,cfg.VAULT,patterns):continue
-                if self.facts(path,path.stat())==row[:4] and _read(path)!=self._note(row):del self.rows[name]
-            except PermissionError:pass  # Another program holds it.
-            except Exception:del self.rows[name]  # It is no readable note any more. The scan reads it and says so.
+                if not _permitted(name) or _ignored(path,patterns) or self.facts(path,path.stat())!=row[:4]:continue
+                if _read(path)!=self._note(row):del self.rows[name]
+            except Exception:del self.rows[name]  # It cannot be read now. The scan tries it as well and says so.
 
     def put(self,relative,facts,note):
         # A second edit within the same tick of the clock would keep the time: a note is remembered once it is at rest.
@@ -275,6 +274,12 @@ def _permitted(relative):
         except (FileNotFoundError, NotADirectoryError):
             continue
     return candidate.resolve().is_relative_to(cfg.VAULT)
+
+
+def _ignored(path,patterns):
+    """By a rule for the note or for a folder above it, as a walk through the folders finds it."""
+    from basic_memory.ignore_utils import should_ignore_path
+    return any(should_ignore_path(item,cfg.VAULT,patterns) for item in (path,*path.parents) if cfg.VAULT in item.parents)
 
 
 def _read(path,check=lambda:None):
