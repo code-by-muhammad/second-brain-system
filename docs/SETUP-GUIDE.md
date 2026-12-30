@@ -247,7 +247,7 @@ Who writes the pages. The assistant program you choose, Claude (`claude`) or Cod
 | "Python launcher/base pair disagrees", or the tools fail only inside the Claude desktop app on Windows | Something was installed from a terminal inside that app. Run setup from ordinary PowerShell. Ask before renaming or removing the private Python copy the app made. |
 | "Left alone: ... The instruction block was edited here", or WARN "block was edited on this device" | Somebody changed the text between the two marker lines, and setup kept it. The assistant works, but it may miss a rule of this release. See "Your own text" in section 4. |
 | "the policy at the start of a session is off", or "disableAllHooks" | Claude Code is not told about your notes when a session starts. If that was not on purpose, remove the other `brain_hooks.py` entry, or the `disableAllHooks` line, from `~/.claude/settings.json` and run the command again. |
-| "has no name and description between two --- lines" | The skill file lost its first lines. Move the file away and run the command again, then put your own text back below the END line. |
+| "has no readable name and description" | The skill file lost its first lines. Move the file away and run the command again, then put your own text back below the END line. |
 | "block is from an earlier release", or a skill that "is from an earlier release" | The file was not refreshed, for example because it was open during the update. Run the command again. |
 | "Codex skill: separate copies" | Two copies of the skill exist, in `.codex/skills` and `.agents/skills`. Keep one, move the other to the Recycle Bin or Trash, and run the command with `--check`. |
 | "Claude Desktop is open" | Close it, or leave `claude-desktop` out of `--clients`. |

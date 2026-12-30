@@ -9,10 +9,10 @@ What changed for the people who use this software, newest version first. Each ve
 ### Fixed
 
 - An update no longer throws away what you wrote in the `second-brain` skill or inside the instruction block of an assistant. Text outside the two markers always stays. A block that you edited is kept as it is, and setup says so.
-- A session hook that you removed stays out after the next setup.
+- When you removed one of the two session hooks, the next setup leaves it out.
 - The background check of the search index opens only the notes that changed. On a PC with 12,760 notes and a busy antivirus it ran out of time every time, and nothing was repaired.
 - `brain_health` shows the result of the last automatic index check. It said "not checked", next to the outcome of the first index run, even weeks later.
-- A maintenance pass no longer ends with an error because another program reads its status file at that moment (Windows).
+- A maintenance pass no longer ends with an error because another program reads its status file at that moment (Windows). The same holds for the background check of the index.
 
 ### Changed
 

@@ -38,13 +38,13 @@ def test_a_pass_reads_a_note_once_and_the_next_pass_only_what_changed(notes):
     names,clock,scan=notes
     first,opened,_=scan()
     assert first['status']=='verified' and opened==sorted(names)  # Two scans of the folder, one read of each note.
-    due=[name for name in names if index.zlib.crc32(name.encode())%48==1]  # The turn of the second pass.
+    due=[min(names)]  # One of 40 is read again.
     changed,removed=[name for name in names if name not in due][:2]
     (cfg.VAULT/changed).write_text('A longer text than before.');os.utime(cfg.VAULT/changed,ns=(OLD+10**9,OLD+10**9))
     (cfg.VAULT/removed).unlink()
     second,opened,plan=scan()
     assert second['status']=='needs review' and plan.files=={changed} and plan.removed=={removed}
-    assert opened==sorted({changed,*due}) and len(due)<8
+    assert opened==sorted({changed,*due}) 
     assert set(json.loads((cfg.STATE/'known.json').read_text())['notes'])==set(names)-{removed}
     # What a pass concludes from memory is what a full read concludes.
     full=index.status()
@@ -67,7 +67,7 @@ def one_pass(notes,monkeypatch):
 
 def test_the_pass_that_repairs_a_note_corrects_a_wrong_memory_of_it(one_pass):
     names,run,reconcile=one_pass;run();known=index.KnownNotes(cfg.STATE/reconcile.KNOWN)
-    wrong=next(name for name in names if index.zlib.crc32(name.encode())%48!=known.turn)
+    wrong=max(names);assert wrong not in known.due
     known.rows[wrong][4]='0'*64;known.changed=True;known.save(False)
     report,repaired=run()
     assert repaired==[wrong] and report['status']=='verified'
@@ -122,6 +122,26 @@ def test_without_a_change_time_such_an_edit_is_found_in_48_passes_at_any_hour(no
     assert any(found) and found[-1]  # Once it was read, it stays known as changed.
 
 
+def test_a_slow_disk_never_keeps_a_pass_busy_with_notes_that_did_not_change(notes,monkeypatch):
+    """Nine notes are due in each pass, and to open one takes 50 seconds of the 120."""
+    names,_,scan=notes;scan();monkeypatch.setattr(index.KnownNotes,'PARTS',5)
+    now=[1.0];original=Path.open;again=set()
+    def slow(self,*args,**kwargs):
+        if self.suffix=='.md':now[0]+=50
+        return original(self,*args,**kwargs)
+    monkeypatch.setattr(index.time,'monotonic',lambda:now[0]);monkeypatch.setattr(Path,'open',slow)
+    for _ in names:
+        result,opened,_=scan();again.update(opened)
+        assert result['status']=='verified' and len(opened)<=1
+    assert len(again)>20  # Not the same few each time.
+
+
+def test_the_memory_is_never_written_through_a_link(notes,tmp_path):
+    _,_,scan=notes;other=tmp_path/'other.txt';other.write_text('keep me');os.link(other,cfg.STATE/'known.tmp')
+    scan()
+    assert other.read_text()=='keep me' and (cfg.STATE/'known.json').is_file()
+
+
 def test_a_scan_that_ran_out_of_time_is_continued_by_the_next(notes,monkeypatch):
     names,_,scan=notes;now=[1.0];read=[0];original=index.KnownNotes.put
     def slow(self,*args):
@@ -135,7 +155,7 @@ def test_a_scan_that_ran_out_of_time_is_continued_by_the_next(notes,monkeypatch)
     assert result['status']=='verified' and 19<=len(opened)<=20+8
 
 
-@pytest.mark.parametrize('raw',[b'{',b'[]',b'{"version":2,"notes":{}}',b'{"version":"0.2.21","turn":0,"notes":[]}'])
+@pytest.mark.parametrize('raw',[b'{',b'[]',b'{"version":2,"notes":{}}',b'{"version":"0.2.21","pass":0,"notes":[]}'])
 def test_a_memory_that_cannot_be_used_only_costs_a_full_read(notes,raw):
     names,_,scan=notes;(cfg.STATE/'known.json').write_bytes(raw)
     result,opened,_=scan()

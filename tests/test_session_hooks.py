@@ -19,6 +19,7 @@ def turn(tmp_path,*tools,prompt='Do it'):
     ('Bash',{'command':'git add -A && git commit -m "fix: x"'}),('Bash',{'command':'git -C repo push origin main'}),
     ('PowerShell',{'command':'gh pr create --fill'}),('Bash',{'command':'gh -R owner/repo pr create --fill'}),
     ('Bash',{'command':'gh pr --repo=owner/repo merge 4'}),('PowerShell',{'command':'& "C:/Program Files/Git/cmd/git.exe" -C "D:/My repo" push'}),
+    ('Bash',{'command':'git revert --no-edit HEAD'}),('Bash',{'command':'git cherry-pick 1234567'}),
     ('Bash',{'command':'git -c user.name="A B" --no-pager commit -m x'}),
     ('Bash',{'command':'gh release edit v1 --latest'}),
 ])

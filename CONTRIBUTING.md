@@ -28,7 +28,7 @@ Open an issue first for anything larger than a small fix, so that we agree on th
 
    The whole suite takes about an hour. Name the test files that cover your change while you work; CI runs all of them.
 
-4. Stage your files and run `python build_release.py`. It writes the SHA256 of every file to `release-manifest.json`, and CI refuses a checkout in which one does not match. When you change a file that a `security-exceptions*.json` file lists, update its hash there too.
+4. Stage your files and run `uv run --locked python build_release.py`. It writes the SHA256 of every file to `release-manifest.json`, and CI refuses a checkout in which one does not match. When you change a file that a `security-exceptions*.json` file lists, update its hash there too.
 5. Write commit messages as [Conventional Commits](https://www.conventionalcommits.org/): `fix(search): ...`, at most 72 characters in the first line.
 
 A change is merged when CI passes on Windows, macOS and Linux and the exact commit has been reviewed.

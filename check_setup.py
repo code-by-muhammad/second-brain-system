@@ -142,8 +142,13 @@ def skill(name, candidates, release):
     path = next(iter(real))
     text = path.read_text(encoding='utf-8-sig', errors='replace')
     front = re.match(r'---[ \t]*\n(.*?)^---[ \t]*$', text, re.S | re.M)
-    if not front or not all(re.search(rf'^{key}:[ \t]*\S', front[1], re.M) for key in ('name', 'description')):
-        return add('FAIL', name, f'{path} has no name and description between two --- lines at its start: Codex requires them, and Claude Code cannot tell when to use the skill')
+    try:
+        import yaml
+        fields = yaml.safe_load(front[1]) if front else None
+    except yaml.YAMLError:
+        fields = None
+    if not isinstance(fields, dict) or not all(isinstance(fields.get(key), str) and fields[key].strip() for key in ('name', 'description')):
+        return add('FAIL', name, f'{path} has no readable name and description between two --- lines at its start: Codex requires them, and Claude Code cannot tell when to use the skill')
     digest = support()['text_digest']
     if release and digest(text) != digest((release / 'skills/second-brain/SKILL.md').read_text(encoding='utf-8')):
         block = one_block(text)
@@ -299,10 +304,9 @@ def main():
                 hooks = settings.get('hooks') or {}
                 missing, off = [], []
                 for event in ('SessionStart', 'Stop'):
-                    commands = [handler.get('command', '') for entry in hooks.get(event) or [] for handler in entry.get('hooks') or []
-                                if handler.get('type') == 'command']
-                    mine = [c for c in commands if 'brain_hooks.py' in c]
-                    parts = [shlex.split(c, posix=os.name != 'nt') for c in mine]
+                    mine = [handler for entry in hooks.get(event) or [] for handler in entry.get('hooks') or []
+                            if 'brain_hooks.py' in handler.get('command', '')]
+                    parts = [shlex.split(handler['command'], posix=os.name != 'nt') for handler in mine if handler.get('type') == 'command']
                     good = [p for p in parts if len(p) == 2 and same(p[0], python) and same(p[1], root / 'app/brain_hooks.py')]
                     if not mine:
                         off.append(event)

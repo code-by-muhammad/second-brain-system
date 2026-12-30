@@ -156,6 +156,7 @@ RELEASED=frozenset((
     '7bc03c004a2d24ef4f3a8c1f8879f682e22a6e71b71af0faaefc8fa9cb7e4ddd',  # block, v0.1.0 to v0.1.7
     '7b00249b5cc48351214cdf47d2018e0fb3960f9f22c541bc77d613a0b4675750',  # block, v0.1.8 to v0.2.5
     '28de543fad933c28c27e8ad1512b09322d02d57201a4688f2aca8a6f62dd32eb',  # block, v0.2.6 to v0.2.13
+    'e9dfc5fb22842e79fd1a3a42ab567375035b4ad6d6c0f46c01c90b66fa7202e6',  # block, v0.2.14 and v0.2.15, which have no tag
     '5c23f5333df0ba63c3b6616e69a3a425871d1c9a991cef1ea32b72a81eecbe89',  # block, v0.2.16 to v0.2.19
     '4e314d948e8b28d7112f5efecdfe91f567f4679920ab42f61d558e1b4db9cb26',  # block, since v0.2.20
     '85cdb2e54c599874187eab9ddba5c183aeb540caec766f3e6a1113f9314ceaa1',  # skill without a block, v0.1.7 to v0.2.5
@@ -504,7 +505,7 @@ def digest(data):return None if data is None else hashlib.sha256(data).hexdigest
 
 def text_digest(text):
     """One value for an instruction text, whatever its line ends and outer blank lines."""
-    return digest(text.replace('\r\n','\n').strip().encode('utf-8'))
+    return digest(text.replace('\r\n','\n').strip('\n').encode('utf-8'))
 
 
 def _linked(path):
@@ -797,8 +798,8 @@ def plan(root,python,protocol,toml_plan,*,home=None,selected=None,refresh=False,
                 if starts!=ends or starts>1:raise ClientSkip('bad_markers','Ambiguous/incomplete managed protocol markers: '+str(path))
                 if starts and content.index(END)<content.index(BEGIN):
                     raise ClientSkip('bad_markers','Managed protocol marker order is invalid: '+str(path))
-                block=BEGIN+'\n'+protocol.rstrip()+'\n'+END
-                if '\r\n' in content:block=block.replace('\n','\r\n')
+                line='\r\n' if '\r\n' in content else '\n'
+                block=(BEGIN+'\n'+protocol.rstrip()+'\n'+END).replace('\n',line)
                 if starts:
                     # Only the text between the markers is ours, and only while nobody edited it. An empty block holds nothing to keep.
                     first=content.index(BEGIN);last=content.index(END)
@@ -806,11 +807,11 @@ def plan(root,python,protocol,toml_plan,*,home=None,selected=None,refresh=False,
                         raise ClientSkip('edited_block','The instruction block was edited here and is kept as it is. Compare it with docs/AI-PROTOCOL.md of this release: '+str(path))
                     after=content[:first]+block+content[last+len(END):]
                 elif kind=='skill' and (not content.strip() or text_digest(content) in RELEASED):after=skill
-                elif kind=='skill' and '\n# Shared Second Brain' in content:
+                elif kind=='skill' and re.search('^# Shared Second Brain',content,re.M):
                     # The skills of v0.1.7 to v0.2.13 had no markers: a block below would be a second set of instructions.
                     raise ClientSkip('edited_block','This skill is the text of an older release with your changes in it, and is kept as it is. Move it away, run setup again, and put your own lines back below the END line: '+str(path))
                 elif refresh:raise ClientSkip('missing_owned_block','No existing managed protocol block.')
-                else:after=content.rstrip()+'\n\n'+block+'\n'
+                else:after=content+(('' if content.endswith('\n') else line)+line if content else '')+block+line
                 if (before or b'').startswith(b'\xef\xbb\xbf'):after='\ufeff'+after
             elif kind=='grok':
                 servers=data.get('mcpServers',{})

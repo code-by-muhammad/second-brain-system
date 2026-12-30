@@ -34,7 +34,7 @@ def by_path(result):return {row['path']:row for row in result['files']}
 
 def test_claude_code_gets_connection_block_and_skill(owner):
     home,_,_=owner
-    (home/'.claude').mkdir();(home/'.claude/CLAUDE.md').write_text('# My rules\n')
+    (home/'.claude').mkdir();(home/'.claude/CLAUDE.md').write_bytes(b'# My rules\n')
     files=by_path(plan(owner,selected=['claude-code']))
     assert set(files)=={str(home/'.claude.json'),str(home/'.claude/CLAUDE.md'),str(home/'.claude/skills/second-brain/SKILL.md')}
     block=files[str(home/'.claude/CLAUDE.md')]['after']
@@ -223,9 +223,10 @@ def test_text_around_the_block_of_a_skill_is_kept(owner,client,folder,refresh):
 
 
 @pytest.mark.parametrize('refresh',[True,False])
-def test_a_block_the_owner_edited_is_kept_and_reported(owner,refresh):
+@pytest.mark.parametrize('change',['old protocol, and always ask me first','    old protocol'])
+def test_a_block_the_owner_edited_is_kept_and_reported(owner,refresh,change):
     home,_,_=owner
-    edited=BLOCK.replace('old protocol','old protocol, and always ask me first')
+    edited=BLOCK.replace('old protocol',change)
     rules=home/'.claude/CLAUDE.md';skill=home/'.claude/skills/second-brain/SKILL.md'
     skill.parent.mkdir(parents=True);rules.write_text('# Mine\n\n'+edited);skill.write_text(OWN_SKILL.replace(BLOCK,edited))
     result=plan(owner,selected=['claude-code'],refresh=refresh)
@@ -252,7 +253,7 @@ def test_a_skill_without_a_block_is_replaced_only_when_a_release_wrote_it(owner)
     home,_,_=owner
     path=home/'.claude/skills/second-brain/SKILL.md';path.parent.mkdir(parents=True);path.write_text('old skill\n')
     assert by_path(plan(owner,selected=['claude-code'],refresh=True))[str(path)]['after']=='new skill\n'
-    path.write_text('my own skill\n')
+    path.write_bytes(b'my own skill\n')
     assert str(path) not in by_path(plan(owner,selected=['claude-code'],refresh=True))
     after=by_path(plan(owner,selected=['claude-code']))[str(path)]['after']
     assert after.startswith('my own skill\n') and after.count(helpers.BEGIN)==1 and 'new protocol' in after
@@ -261,9 +262,10 @@ def test_a_skill_without_a_block_is_replaced_only_when_a_release_wrote_it(owner)
 def test_an_edited_skill_from_before_the_markers_gets_no_second_set_of_instructions(owner):
     home,_,_=owner
     path=home/'.claude/skills/second-brain/SKILL.md';path.parent.mkdir(parents=True)
-    path.write_text(helpers.SKILL_FRONT+'\n# Shared Second Brain\n\nThe text of v0.2.13.\n\nMy own line.\n')
-    result=plan(owner,selected=['claude-code'])
-    assert str(path) not in by_path(result) and [row['code'] for row in result['skipped'] if row['path']==str(path)]==['edited_block']
+    for front in (helpers.SKILL_FRONT+'\n',''):
+        path.write_text(front+'# Shared Second Brain\n\nThe text of v0.2.13.\n\nMy own line.\n')
+        result=plan(owner,selected=['claude-code'])
+        assert str(path) not in by_path(result) and [row['code'] for row in result['skipped'] if row['path']==str(path)]==['edited_block']
 
 
 def test_a_file_with_windows_line_ends_keeps_them(owner):
@@ -273,12 +275,24 @@ def test_a_file_with_windows_line_ends_keeps_them(owner):
     assert after==('# Mine\n\n'+BLOCK+'More.\n').replace('old protocol','new protocol').replace('\n','\r\n')
 
 
+def test_a_first_block_leaves_every_byte_of_the_file_before_it(owner):
+    home,_,_=owner
+    path=home/'.claude/CLAUDE.md';path.parent.mkdir()
+    for mine in ('# Mine\r\n\r\nLast line.  \r\n','# Mine\n\n\n','No line end'):
+        path.write_bytes(mine.encode());after=by_path(plan(owner,selected=['claude-code']))[str(path)]['after']
+        assert after.startswith(mine) and after.count(helpers.BEGIN)==1
+        assert ('\r\n' in mine)==('\r\n' in after) and ('\r\n' not in mine or '\n' not in after.replace('\r\n',''))
+
+
 def test_every_instruction_text_that_a_release_shipped_is_known():
     """Without this release's own text in the list, the next update would take it for an edit and keep it."""
     current=(SOURCE/'docs/AI-PROTOCOL.md').read_text(encoding='utf-8')
     assert helpers.text_digest(current) in helpers.RELEASED
     previous=current.replace(' Take the project name from project_names in brain_context when it is there. When the milestone replaces an earlier decision, or finishes the next steps of an earlier note, give the paths of those notes in supersedes or closes.','')
     assert previous!=current and helpers.text_digest(previous) in helpers.RELEASED  # v0.2.16 to v0.2.19
+    # The updater starts from builds of these two versions as well. They were never tagged, so no tag shows their text.
+    builds={row['version'] for row in json.loads((SOURCE/'predecessor-builds.json').read_text())['builds']}
+    assert {'0.2.14','0.2.15'}<=builds and 'e9dfc5fb22842e79fd1a3a42ab567375035b4ad6d6c0f46c01c90b66fa7202e6' in helpers.RELEASED
 
 
 def hook_events(result):
@@ -307,10 +321,10 @@ def acceptance(owner,tmp_path,monkeypatch,capsys):
     monkeypatch.setattr(sys,'argv',['check_setup.py','--root',str(root),'--home',str(home),'--clients','claude-code','--expect-version','0.2.14',
                                     '--release',str(SOURCE),'--no-service'])
     command='"'+python.as_posix()+'" "'+(root/'app/brain_hooks.py').as_posix()+'"'
-    def lines(block,events,own='',front=helpers.SKILL_FRONT,kind='command',**other):
+    def lines(block,events,own='',front=helpers.SKILL_FRONT,kind='command',kinds={},**other):
         text=check_setup.BEGIN+'\n'+block+'\n'+check_setup.END+'\n'
         rules.write_bytes(text.encode());skill.write_bytes((front+text+own).encode())
-        settings.write_text(json.dumps({'hooks':{event:[{'hooks':[{'type':kind,'command':command}]}] for event in events},**other}))
+        settings.write_text(json.dumps({'hooks':{event:[{'hooks':[{'type':kinds.get(event,kind),'command':command}]}] for event in events},**other}))
         check_setup.rows.clear();check_setup.main()
         return {line.split(': ')[0].split(None,1)[1]:line for line in capsys.readouterr().out.splitlines() if ': ' in line and line.split()[0].isupper()}
     return lines,protocol
@@ -339,9 +353,10 @@ def test_the_acceptance_check_does_not_pass_a_setup_that_no_assistant_loads(acce
     assert seen['Claude Code instructions'].startswith('FAIL') and seen['Claude Code skill'].startswith('FAIL')
     twice=helpers.BEGIN+'\n'+protocol+'\n'+helpers.END+'\n'
     assert lines(protocol,both,own=twice)['Claude Code skill'].startswith('FAIL')
-    for front in ('','---\nname: second-brain\n---\n','---\nname:\ndescription: x\n---\n'):
+    for front in ('','---\nname: second-brain\n---\n','---\nname:\ndescription: x\n---\n','---\nname: second-brain\ndescription: [\n---\n'):
         assert lines(protocol,both,front=front)['Claude Code skill'].startswith('FAIL')
     assert lines(protocol,both,kind='prompt')['Claude Code hooks'].startswith('FAIL')
+    assert lines(protocol,both,kinds={'Stop':'prompt'})['Claude Code hooks'].startswith('FAIL')
     # The owner can want these two; the check says what is missing then.
     assert 'start of a session is off' in lines(protocol,('Stop',))['Claude Code hooks']
     for seen in (lines(protocol,('Stop',)),lines(protocol,both,disableAllHooks=True)):assert seen['Claude Code hooks'].startswith('WARN')

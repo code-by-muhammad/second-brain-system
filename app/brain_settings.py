@@ -19,6 +19,15 @@ def child_options():
     import subprocess
     return {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
 
+def replace(temporary,path):
+    """os.replace that waits a moment: Windows refuses it while a health call reads the file."""
+    import time
+    for attempt in range(4):
+        try:return os.replace(temporary,path)
+        except PermissionError:
+            if attempt==3:raise
+            time.sleep(.05)
+
 def write_admission(hold_id=None):
     """Call after taking the writer's work lock; legacy code has no such gate."""
     path=STATE/'service-transaction.json'

@@ -14,7 +14,7 @@ Setup and updates now treat a skill like the rules files:
 - A byte order mark and Windows line ends in these files stay.
 - When one of the two Claude Code hooks was removed, setup leaves it out. Before, the next setup put it back.
 
-The check after a setup says which case it is: an old block that needs a refresh is a FAIL, in the rules and in the skill, and an edited block a WARN. The hook that tells a new session about the notes is a WARN when it is missing or when `disableAllHooks` is set; the reminder at the end of a turn is a choice, so without it the line is a PASS. An empty or doubled block is a FAIL, and so is a skill without a name and a description: Codex requires both.
+The check after a setup says which case it is: an old block that needs a refresh is a FAIL, in the rules and in the skill, and an edited block a WARN. Without both hooks the line is a FAIL, unless you ran the check with `--no-hooks`. When only the hook that tells a new session about the notes is missing, or when `disableAllHooks` is set, it is a WARN; the reminder at the end of a turn is a choice, so without it the line is a PASS. An empty or doubled block is a FAIL, and so is a skill without a name and a description: Codex requires both.
 
 ## The reminder at the end of a turn comes when there is something to save
 
@@ -32,13 +32,13 @@ The service compares the index with the notes every quarter of an hour and repai
 
 The check opened every note twice, and up to six times when it had something to repair. Each time it waited about 9 milliseconds for one file to open. The disk answered in less than one, while the antivirus of Windows used one to three processor cores the whole time and looks at every file that a program opens; the check runs at a low priority besides.
 
-The check now remembers the size, the times and the SHA256 of every note and opens only those that changed. An edit that kept the size and put the old time back is found as well: NTFS, APFS and the Linux file systems also keep the time of the last change, which a program does not set back. For volumes without it, the check reads every note again in turns, one part in 48 with each completed pass, so within about half a day in which the computer runs. When the time runs out, the next pass goes on where this one stopped. The memory carries its own SHA256 and the version of the software; a damaged one, or one of another release, is not used. On that PC, with the priority of the service: 55 and 100 seconds for the first pass on two occasions, then 8.
+The check now remembers the size, the times and the SHA256 of every note and opens only those that changed. An edit that kept the size and put the old time back is found as well: NTFS, APFS and the Linux file systems also keep the time of the last change, which a program does not set back. For volumes without it, each pass also reads the 48th part of the notes that was not read for longest, for at most 30 seconds, so every note within about half a day in which the computer runs. When the time runs out, the next pass goes on where this one stopped. The memory carries its own SHA256 and the version of the software; a damaged one, or one of another release, is not used. On that PC, with the priority of the service, the first pass was tried three times: it took 55 and 100 seconds, and once it ran out of time and the next one ended after 31. Every later pass took 8 seconds.
 
 `brain_cli.py index status` still reads every note.
 
 ## A status file that another program reads
 
-The maintenance pass writes its status file up to four times when Windows refuses the write because another program reads the file at that moment. Before, the pass ended with an error.
+Windows refuses to replace a file while another program reads it. The maintenance pass and the index check now try up to four times to write their status file. Before, a pass that met a health call at that moment ended with an error.
 
 ## Documents
 

@@ -56,7 +56,7 @@ Three decisions shape the design:
 
 Search runs on your computer with a local model of about 130 MB, and no cloud key is needed. Note text leaves the computer in three cases:
 
-- An assistant searches or opens your notes. The excerpts and the text that it gets are then part of your chat with that assistant's provider.
+- An assistant uses the tools. What it gets is then part of your chat with that assistant's provider: at the start of a session the beginning of your context page, your profile page and the wiki index, later the excerpts of a search and the notes that it opens.
 - You connect the notes to a Git remote. Use a private repository.
 - You turn on the wiki compiler. It sends a few notes at a time to Claude or Codex under your own account. It is off until you start it.
 

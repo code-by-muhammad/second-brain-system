@@ -196,7 +196,7 @@ def _save(report):
             json.dump(report, output)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temporary, target)
+        cfg.replace(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
 

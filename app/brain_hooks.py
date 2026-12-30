@@ -7,7 +7,7 @@ POLICY='Second brain is configured as MCP server second-brain. Call brain_contex
 CHANGES={'Edit','Write','MultiEdit','NotebookEdit'}
 CHANGING=re.compile(r'brain_update_current$|(create|merge)_pull_request$|pull_request_(create|merge)$')
 VALUE=r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s"'])+"""
-GIT=rf"""\bgit(?:\.exe)?["']?(?:\s+(?:-[Cc]\s+{VALUE}|-\S+))*\s+(?:commit|merge|push)(?![\w-])"""
+GIT=rf"""\bgit(?:\.exe)?["']?(?:\s+(?:-[Cc]\s+{VALUE}|-\S+))*\s+(?:commit|merge|push|revert|cherry-pick|am)(?![\w-])"""
 REPO=rf'(?:\s+(?:-R|--repo)(?:\s+|=){VALUE})*'
 GH=rf"""\bgh(?:\.exe)?["']?{REPO}\s+(?:pr|release|issue){REPO}\s+(?:create|merge|edit|close|comment|review)\b"""
 PUBLISHES=re.compile(GIT+'|'+GH)

@@ -12,11 +12,7 @@ def save_status(status):
     path=s.STATE/'maintenance-status.json'
     temp=path.with_suffix('.tmp')
     temp.write_text(json.dumps(status,indent=2),encoding='utf-8')
-    for attempt in range(4):
-        try: return os.replace(temp,path)
-        except PermissionError:  # Windows refuses it while a health call reads the file; that takes a moment.
-            if attempt==3: raise
-            time.sleep(.05)
+    cfg.replace(temp,path)
 
 LEGACY_WITHHELD_PATH='[withheld; inspect private maintenance status]'
 LEGACY_WITHHELD_DETAIL='Review detail withheld; inspect private maintenance status.'

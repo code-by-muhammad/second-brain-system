@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime,timezone
 from functools import cache
 import hashlib
+import heapq
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -17,7 +18,6 @@ import sqlite3
 import stat
 import time
 import tempfile
-import zlib
 from types import SimpleNamespace
 import brain_settings as cfg
 from brain_walk import walk,WalkLimit
@@ -74,21 +74,22 @@ class KnownNotes:
     On Windows every opened file waits for the antivirus: on a PC with 12,760 notes the first scan of a pass alone ran
     past the time limit, so that nothing was ever repaired. A note counts as unchanged while its size, times and file
     number are the same. Some volumes keep no time of the last change. So that an edit which kept the rest is found there
-    too, every completed pass reads one part in 48 again, and the pass that repairs a note forgets it. index status reads
-    every note."""
-    TURNS=48
+    too, every pass reads again the 48th part that it has not read for longest, for at most 30 seconds, and the pass that
+    repairs a note forgets it. index status reads every note."""
+    PARTS=48;SECONDS=30
     def __init__(self,path):
-        self.path=path;self.seen=set();self.fresh=set();self.changed=False
+        self.path=path;self.seen=set();self.fresh=set();self.changed=False;self.until=time.monotonic()+self.SECONDS
         try:value=_json(path,64*1024*1024)
         except (OSError,ValueError,RecursionError):value={}
         # Another release may read a note differently, and a damaged file would send healthy notes to the repair.
         usable=value.get('version')==cfg.VERSION and value.get('sha256')==self._digest(value)
         self.rows=value['notes'] if usable else {}
-        self.turn=self.next=value['turn'] if usable else 0
+        self.number=value['pass']+1 if usable else 1
+        self.due=set(heapq.nsmallest(len(self.rows)//self.PARTS+1,self.rows,key=lambda name:(self.rows[name][7],name)))
 
     @staticmethod
     def _digest(value):
-        return hashlib.sha256(json.dumps([value.get('turn'),value.get('notes')],separators=(',',':')).encode()).hexdigest()
+        return hashlib.sha256(json.dumps([value.get('pass'),value.get('notes')],separators=(',',':')).encode()).hexdigest()
 
     @staticmethod
     def facts(path,info):
@@ -99,14 +100,14 @@ class KnownNotes:
         self.seen.add(relative)
         row=self.rows.get(relative)
         if row is None or row[:4]!=facts:return None
-        if relative not in self.fresh and zlib.crc32(relative.encode('utf-8','surrogatepass'))%self.TURNS==self.turn:return None
+        if relative in self.due and relative not in self.fresh and time.monotonic()<self.until:return None
         return {'sha256':row[4],'bytes':row[0],'empty':row[5],'body_sha256':row[6]}
 
     def put(self,relative,facts,note):
         # A second edit within the same tick of the clock would keep the time: a note is remembered once it is at rest.
         if time.time_ns()-max(facts[1:3])<5_000_000_000:return
-        row=[*facts,note['sha256'],note['empty'],note['body_sha256']];self.fresh.add(relative)
-        if self.rows.get(relative)!=row:self.rows[relative]=row;self.changed=True
+        row=[*facts,note['sha256'],note['empty'],note['body_sha256'],self.number];self.fresh.add(relative)
+        self.rows[relative]=row;self.changed=True
 
     def forget(self,relatives):
         for relative in relatives:
@@ -116,14 +117,14 @@ class KnownNotes:
     def save(self,complete):
         """Kept also after a scan that ran out of time, so that the next pass goes on where this one stopped."""
         if complete:
-            self.next=(self.turn+1)%self.TURNS
-            for relative in self.rows.keys()-self.seen:del self.rows[relative]
-        elif not self.changed:return
+            for relative in self.rows.keys()-self.seen:del self.rows[relative];self.changed=True
+        if not self.changed:return
         if self.path.is_symlink() or os.path.isjunction(self.path):return
         temporary=self.path.with_suffix('.tmp')
         try:
-            value={'version':cfg.VERSION,'turn':self.next,'notes':self.rows}
-            temporary.write_text(json.dumps({**value,'sha256':self._digest(value)},separators=(',',':')),encoding='utf-8')
+            value={'version':cfg.VERSION,'pass':self.number,'notes':self.rows}
+            temporary.unlink(missing_ok=True)  # Never write through a link that waits under this name.
+            with temporary.open('x',encoding='utf-8') as out:out.write(json.dumps({**value,'sha256':self._digest(value)},separators=(',',':')))
             os.replace(temporary,self.path);self.changed=False
         except OSError:temporary.unlink(missing_ok=True)  # The next pass reads more notes, nothing else.
 
