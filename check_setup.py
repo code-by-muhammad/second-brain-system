@@ -251,7 +251,7 @@ def main():
         except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
             state = None
         add('PASS' if state == 'verified' else 'WARN', 'search index',
-            str(state) + ('' if state == 'verified' else '; a new index needs a few minutes, otherwise run: brain_cli.py index retry'))
+            str(state) + ('' if state == 'verified' else '; a new index needs minutes, or hours for thousands of notes; otherwise run: brain_cli.py index retry'))
 
     if device.get('role') == 'maintainer':
         # Only the maintainer builds wiki pages. A device with no assistant, or with a run that stopped, says so here.

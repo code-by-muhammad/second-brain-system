@@ -210,6 +210,35 @@ def test_a_note_that_stays_held_does_not_stop_the_turns_of_the_others(notes,monk
     assert any(scan()[2].files=={changed} for _ in range(48))
 
 
+def test_a_note_that_the_disk_cannot_read_is_not_verified_from_memory(notes,monkeypatch):
+    names,_,scan=notes;scan();original=Path.open
+    def broken(self,*args,**kwargs):
+        if self==cfg.VAULT/min(names):raise OSError(5,'input/output error')
+        return original(self,*args,**kwargs)
+    monkeypatch.setattr(Path,'open',broken)
+    assert scan()[0]['status']=='needs attention'
+
+
+def test_the_turns_open_only_what_a_scan_would_open(notes,tmp_path):
+    names,_,scan=notes;scan()
+    (cfg.VAULT/'.gitignore').write_text(Path(min(names)).name+'\n')
+    assert scan()[1]==[]
+    folder=(cfg.VAULT/names[0]).parent;outside=tmp_path/'outside';folder.rename(outside)
+    if os.name=='nt':import _winapi;_winapi.CreateJunction(str(outside),str(folder))
+    else:folder.symlink_to(outside,target_is_directory=True)
+    result,opened,_=scan()
+    assert result['reason']=='linked_directory' and opened==[]
+
+
+def test_a_notes_folder_that_is_away_costs_neither_the_memory_nor_a_turn(notes,monkeypatch):
+    names,_,scan=notes;monkeypatch.setattr(index,'_changed_at',lambda path,info:0);scan();edit_unseen(min(names))
+    away=cfg.VAULT.with_name('away');cfg.VAULT.rename(away)
+    before=(cfg.STATE/'known.json').read_text()
+    assert scan()[0]['reason']=='vault_unavailable' and (cfg.STATE/'known.json').read_text()==before
+    away.rename(cfg.VAULT)
+    assert scan()[2].files=={min(names)}
+
+
 def test_a_memory_that_cannot_be_saved_does_not_end_the_pass(notes):
     _,_,scan=notes;(cfg.STATE/'known.tmp').mkdir()
     assert scan()[0]['status']=='verified' and not (cfg.STATE/'known.json').exists()

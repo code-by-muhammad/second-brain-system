@@ -43,23 +43,6 @@ def _batch(values, cursors, kind):
     return tuple(value for _, value in selected)
 
 
-def _permitted(relative):
-    # Recheck paths after the inventory. Missing parents are valid for a deleted
-    # note, but linked directories and offline placeholders are never followed.
-    candidate = cfg.VAULT / index._path(relative)
-    for path in (candidate, *candidate.parents):
-        if path == cfg.VAULT:
-            break
-        if path.is_symlink() or path.is_junction():
-            return False
-        try:
-            if index._offline(path.lstat()):
-                return False
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-    return candidate.resolve().is_relative_to(cfg.VAULT)
-
-
 async def _repair(plan, files, counts, cursors, eligible, manifest, known):
     import brain_index_worker
     brain_index_worker.install_search_refresh()  # The repair indexes in this process.
@@ -90,7 +73,7 @@ async def _repair(plan, files, counts, cursors, eligible, manifest, known):
             raise index.IndexAttention('database_project_mismatch')
         runtime = await build_local_index_project_dependencies(project)
 
-        removed = tuple(path for path in _batch(plan.removed, cursors, 'removed') if _permitted(path))
+        removed = tuple(path for path in _batch(plan.removed, cursors, 'removed') if index._permitted(path))
         followups = []
         vector_ids = set(plan.vectors)
         if removed:
@@ -117,7 +100,7 @@ async def _repair(plan, files, counts, cursors, eligible, manifest, known):
         patterns = index._patterns()
         for path in dict.fromkeys((*files, *followups)):
             try:
-                if not _permitted(path) or should_ignore_path(cfg.VAULT / path, cfg.VAULT, patterns):
+                if not index._permitted(path) or should_ignore_path(cfg.VAULT / path, cfg.VAULT, patterns):
                     continue
                 # This pinned indexer also refreshes FTS for unchanged file SHA.
                 result = await runtime.file_indexer.index_file(path, source='local-index-reconcile')
