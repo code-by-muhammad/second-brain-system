@@ -166,9 +166,9 @@ def brain_health() -> dict:
     import brain_process
     health['memory_guard']=brain_process.memory_guard(brain_process.SERVER_LIMIT)
     # The repair pass compares the index with the notes every quarter of an hour and leaves its result here.
-    checked=store.index_receipt()
-    health['current_index_coverage']={**(checked or {'status':'not checked'}),'command':'brain_cli.py index status',
-                                    'guidance':'Result of the last automatic check. Run the read-only command for the current state, for example after an import.'}
+    checked=store.index_coverage()
+    health['current_index_coverage']={**checked,'command':'brain_cli.py index status',
+                                    'guidance':'Result of the last automatic check, if one ran in the past three hours. Run the read-only command for the current state, for example after an import.'}
     try:
         from brain_wiki import _worker_summary
         health['wiki']={'worker':_worker_summary(),'coverage':'not checked; cached worker metadata only','command':'brain_cli.py wiki status'}

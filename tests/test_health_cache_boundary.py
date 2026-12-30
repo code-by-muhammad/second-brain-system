@@ -4,6 +4,7 @@ The server function is compiled from its unchanged AST body without registering
 MCP or reading authentication. Existing MCP integration tests retain that gate.
 """
 import ast
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -127,20 +128,32 @@ def test_valid_component_cache_keeps_existing_health_fields(brain,monkeypatch,co
 def test_health_shows_the_last_automatic_index_check_and_drops_an_older_failed_build(brain,monkeypatch):
     monkeypatch.setattr(wiki,'status',lambda:{'status':'idle'})
     build=brain[1]/'index-bootstrap-status.json';check=brain[1]/'index-reconcile-status.json'
-    failed={'status':'needs attention','error_type':'MemoryError','finished_at':'2026-01-13T15:19:35+00:00'}
-    build.write_text(json.dumps(failed));receipt={'status':'verified','checked_at':'2026-01-30T10:00:00+00:00','reason':'file_body_and_vector_structure_verified'}
+    now=datetime.now(timezone.utc);(brain[1]/'memory.db').write_bytes(b'')
+    failed={'status':'needs attention','error_type':'MemoryError','finished_at':(now-timedelta(hours=1)).isoformat()}
+    build.write_text(json.dumps(failed));receipt={'status':'verified','checked_at':(now-timedelta(minutes=10)).isoformat(),'reason':'file_body_and_vector_structure_verified'}
     check.write_text(json.dumps({**receipt,'cursors':{'files':'a'*64},'counts':{'refreshed':1}}))
     result=health_function()()
     assert {key:result['current_index_coverage'][key] for key in receipt}==receipt
     assert not {'cursors','counts'} & result['current_index_coverage'].keys() and 'initial_index_validation' not in result
     # A check that did not finish clears nothing, and neither does one from before the failed build.
-    for later in ({**receipt,'status':'needs attention','reason':'status_time_limit'},{**receipt,'checked_at':'2026-01-10T10:00:00+00:00'}):
+    for later in ({**receipt,'status':'needs attention','reason':'status_time_limit'},{**receipt,'checked_at':(now-timedelta(hours=2)).isoformat()}):
         check.write_text(json.dumps(later));result=health_function()()
         assert result['initial_index_validation']==failed and result['current_index_coverage']['status']==later['status']
-    # A receipt that cannot be read is no result.
-    for raw in ('{','[]','{"status":5,"checked_at":null}'):
+    # A receipt that cannot be read, or has no time, is no result.
+    for raw in ('{','[]','{"status":5,"checked_at":null}','{"status":"verified"}','{"status":"verified","checked_at":"today"}','{"status":"verified","checked_at":"2026-01-30T10:00:00"}'):
         check.write_text(raw);result=health_function()()
         assert result['current_index_coverage']['status']=='not checked' and result['initial_index_validation']==failed
+        assert 'last_check' not in result['current_index_coverage']
+
+
+@pytest.mark.parametrize('gone',['time','database'])
+def test_an_old_check_or_one_of_an_index_that_is_gone_is_only_history(brain,monkeypatch,gone):
+    monkeypatch.setattr(wiki,'status',lambda:{'status':'idle'})
+    receipt={'status':'verified','checked_at':(datetime.now(timezone.utc)-timedelta(hours=4 if gone=='time' else 0)).isoformat()}
+    if gone=='time':(brain[1]/'memory.db').write_bytes(b'')
+    (brain[1]/'index-reconcile-status.json').write_text(json.dumps(receipt))
+    shown=health_function()()['current_index_coverage']
+    assert shown['status']=='not checked' and shown['last_check']==receipt
 
 
 def test_missing_optional_caches_keep_health_available_without_creating_them(brain,monkeypatch):

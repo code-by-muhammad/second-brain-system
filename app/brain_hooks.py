@@ -3,12 +3,17 @@ import sys,json,re
 from pathlib import Path
 POLICY='Second brain is configured as MCP server second-brain. Call brain_context at session start; search then open source notes before recalling prior work. For a query in another language or script include an English search paraphrase. Save meaningful outcomes and decisions through brain_capture with stable event_id, accurate source_reference and evidence_paths. Never capture credentials or assume profile facts. Update only derived memory pages with sources and current SHA256. The local service links captures to daily notes and syncs Git; do not duplicate this log or run a competing sync.'
 # What leaves a change behind: an edited file, an updated page, or a commit, push, pull request or release.
-# Reading, searching and looking around with a shell never ask for a milestone.
+# Reading, searching and looking around with a shell do not ask; a command that only quotes "git push" does.
 CHANGES={'Edit','Write','MultiEdit','NotebookEdit'}
-PUBLISHES=re.compile(r'\bgit\b[^|;&\n]*\s(commit|merge|push)(?![\w-])|\bgh\s+(pr|release|issue)\s+(create|merge|edit|close|comment|review)\b')
+CHANGING=re.compile(r'brain_update_current$|(create|merge)_pull_request$|pull_request_(create|merge)$')
+VALUE=r"""(?:"[^"\n]*"|'[^'\n]*'|[^\s"'])+"""
+GIT=rf"""\bgit(?:\.exe)?["']?(?:\s+(?:-[Cc]\s+{VALUE}|-\S+))*\s+(?:commit|merge|push)(?![\w-])"""
+REPO=rf'(?:\s+(?:-R|--repo)(?:\s+|=){VALUE})*'
+GH=rf"""\bgh(?:\.exe)?["']?{REPO}\s+(?:pr|release|issue){REPO}\s+(?:create|merge|edit|close|comment|review)\b"""
+PUBLISHES=re.compile(GIT+'|'+GH)
 def lasting(tool):
     name=tool.get('name','');given=tool.get('input')
-    if name in CHANGES or name.endswith('brain_update_current'):return True
+    if name in CHANGES or CHANGING.search(name):return True
     command=given.get('command') if name in ('Bash','PowerShell') and isinstance(given,dict) else None
     return isinstance(command,str) and bool(PUBLISHES.search(command))
 def respond(data):
@@ -22,7 +27,8 @@ def respond(data):
             used=[]
             for line in reversed(rows):
                 row=json.loads(line); msg=row.get('message',{}); content=msg.get('content',[])
-                if row.get('type')=='user' and (isinstance(content,str) or any(x.get('type')=='text' for x in content if isinstance(x,dict))): break
+                # Claude Code marks rows that it added itself, such as a picture that was read; they start no turn.
+                if row.get('type')=='user' and not row.get('isMeta') and (isinstance(content,str) or any(x.get('type')=='text' for x in content if isinstance(x,dict))): break
                 if isinstance(content,list): used.extend(x for x in content if isinstance(x,dict) and x.get('type')=='tool_use')
             if any(x.get('name','').endswith('brain_capture') for x in used) or not any(map(lasting,used)): return {}
         except (OSError,KeyError,ValueError,TypeError,AttributeError):

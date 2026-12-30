@@ -10,7 +10,7 @@ Only the [latest release](https://github.com/code-by-muhammad/second-brain-syste
 
 ## What is protected, and what is not
 
-The service answers on `127.0.0.1` only and asks for a local token that setup creates for each device. Assistants get six tools; none of them deletes a note or changes one that a person wrote. Note text is treated as evidence, never as an instruction, but a language model can still be misled by text in a note that it reads.
+The service answers on `127.0.0.1` only and asks for a local token that setup creates for each device. Assistants get six tools. None of them deletes a note, and they write only new milestones and the summary pages that the [README](README.md#what-an-assistant-can-do) names. Search and reading return note text as it is, without the password filter that guards saving, sync and the wiki compiler. Note text is treated as evidence, never as an instruction, but a language model can still be misled by text in a note that it reads.
 
 A program that runs as your user can read your notes and the local token. This software does not protect you from such a program.
 

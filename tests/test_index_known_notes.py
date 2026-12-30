@@ -10,7 +10,7 @@ import brain_index as index
 import brain_settings as cfg
 from test_index_coverage import add_note, config, database
 
-HOUR=1_800_000_000
+HOUR=4_000_000_000  # Far ahead, so that the files made by this test are never younger than its clock.
 OLD=(HOUR-86_400)*10**9
 
 
@@ -38,36 +38,86 @@ def test_a_pass_reads_a_note_once_and_the_next_pass_only_what_changed(notes):
     names,clock,scan=notes
     first,opened,_=scan()
     assert first['status']=='verified' and opened==sorted(names)  # Two scans of the folder, one read of each note.
-    due=[name for name in names if index.zlib.crc32(name.encode())%23==HOUR//3600%23]
+    due=[name for name in names if index.zlib.crc32(name.encode())%48==1]  # The turn of the second pass.
     changed,removed=[name for name in names if name not in due][:2]
     (cfg.VAULT/changed).write_text('A longer text than before.');os.utime(cfg.VAULT/changed,ns=(OLD+10**9,OLD+10**9))
     (cfg.VAULT/removed).unlink()
     second,opened,plan=scan()
     assert second['status']=='needs review' and plan.files=={changed} and plan.removed=={removed}
     assert opened==sorted({changed,*due}) and len(due)<8
-    assert set(json.loads((cfg.STATE/'known.json').read_text())['notes'])==set(names)-{changed,removed}
+    assert set(json.loads((cfg.STATE/'known.json').read_text())['notes'])==set(names)-{removed}
     # What a pass concludes from memory is what a full read concludes.
     full=index.status()
     assert {key:second[key] for key in ('status','coverage','vectors')}=={key:full[key] for key in ('status','coverage','vectors')}
 
 
-def test_a_note_that_does_not_match_the_index_is_read_again_by_the_next_pass(notes):
+@pytest.fixture
+def one_pass(notes,monkeypatch):
+    """The whole pass of the service, with a repair that only notes which files it got."""
+    import brain_index_reconcile as reconcile
+    names,_,_=notes;got=[]
+    async def repair(plan,files,counts,cursors,eligible,manifest,known):got.append(list(files))
+    monkeypatch.setattr(reconcile,'_bounded_repair',repair);monkeypatch.setattr(cfg,'write_admission',lambda:None)
+    monkeypatch.setattr(cfg,'require_local_search_runtime',lambda:None,raising=False);monkeypatch.setattr(reconcile,'_measure_chunks',lambda:None)
+    def run():
+        got.clear();reconcile.main()
+        return json.loads((cfg.STATE/reconcile.RECEIPT).read_text()),[name for files in got for name in files]
+    return names,run,reconcile
+
+
+def test_the_pass_that_repairs_a_note_corrects_a_wrong_memory_of_it(one_pass):
+    names,run,reconcile=one_pass;run();known=index.KnownNotes(cfg.STATE/reconcile.KNOWN)
+    wrong=next(name for name in names if index.zlib.crc32(name.encode())%48!=known.turn)
+    known.rows[wrong][4]='0'*64;known.changed=True;known.save(False)
+    report,repaired=run()
+    assert repaired==[wrong] and report['status']=='verified'
+    assert run()[1]==[]
+
+
+def test_many_changed_notes_do_not_keep_a_slow_pass_from_the_repair(one_pass,monkeypatch):
+    """Every pass can open eleven notes before its time is up; twelve do not match the index."""
+    names,run,reconcile=one_pass;monkeypatch.setattr(reconcile,'BATCH_FILES',4)
+    for number,name in enumerate(names):
+        if number<12:(cfg.VAULT/name).write_text(f'Changed {number}.');os.utime(cfg.VAULT/name,ns=(OLD,OLD))
+        else:(cfg.VAULT/name).unlink()
+    now=[1.0];original=Path.open
+    def slow(self,*args,**kwargs):
+        if self.suffix=='.md':now[0]+=index.MAX_STATUS_SECONDS/11
+        return original(self,*args,**kwargs)
+    monkeypatch.setattr(index.time,'monotonic',lambda:now[0]);monkeypatch.setattr(Path,'open',slow)
+    done=set()
+    for _ in range(6):done.update(run()[1])
+    assert done==set(names[:12])
+
+
+def test_a_damaged_memory_or_one_of_another_release_is_not_used(notes,monkeypatch):
     names,_,scan=notes;scan();path=cfg.STATE/'known.json';value=json.loads(path.read_text())
-    value['notes'][names[0]][4]='0'*64;path.write_text(json.dumps(value))  # A wrong memory of an unchanged note.
-    due=index.zlib.crc32(names[0].encode())%23==HOUR//3600%23
-    wrong,_,plan=scan()
-    assert due or wrong['coverage']['stale']==1 and plan.files=={names[0]}
-    result,opened,_=scan()
-    assert result['status']=='verified' and names[0] in opened
+    value['notes'][names[0]][6]='0'*64;path.write_text(json.dumps(value))
+    result,opened,plan=scan()
+    assert result['status']=='verified' and opened==sorted(names) and plan==index.RepairPlan()
+    monkeypatch.setattr(cfg,'VERSION','9.9.9')
+    assert scan()[1]==sorted(names)
 
 
-def test_an_edit_that_kept_size_and_time_is_found_within_a_day_of_passes(notes):
-    names,clock,scan=notes
-    scan();note=cfg.VAULT/names[0];before=note.stat();text=note.read_bytes()
+def edit_unseen(name):
+    note=cfg.VAULT/name;before=note.stat();text=note.read_bytes()
     note.write_bytes(text[::-1]);os.utime(note,ns=(before.st_atime_ns,before.st_mtime_ns))
+    after=note.stat();assert (before.st_size,before.st_mtime_ns,before.st_ino)==(after.st_size,after.st_mtime_ns,after.st_ino)
+
+
+def test_the_next_pass_finds_an_edit_that_kept_size_and_time(notes):
+    names,_,scan=notes;scan()
+    assert index._changed_at(cfg.VAULT/names[0],(cfg.VAULT/names[0]).stat())>0
+    edit_unseen(names[0])
+    assert scan()[2].files=={names[0]}
+
+
+def test_without_a_change_time_such_an_edit_is_found_in_48_passes_at_any_hour(notes,monkeypatch):
+    names,clock,scan=notes;monkeypatch.setattr(index,'_changed_at',lambda path,info:0)
+    scan();edit_unseen(names[0])
     found=[]
-    for hour in range(23):
-        clock[0]=HOUR+hour*3600;result,opened,plan=scan();found.append(plan.files=={names[0]})
+    for count in range(48):
+        clock[0]=HOUR+count*24*3600;result,opened,plan=scan();found.append(plan.files=={names[0]})  # Always at the same hour.
         assert len(opened)<12
     assert any(found) and found[-1]  # Once it was read, it stays known as changed.
 
@@ -85,7 +135,7 @@ def test_a_scan_that_ran_out_of_time_is_continued_by_the_next(notes,monkeypatch)
     assert result['status']=='verified' and 19<=len(opened)<=20+8
 
 
-@pytest.mark.parametrize('raw',[b'{',b'[]',b'{"version":2,"notes":{}}',b'{"version":1,"notes":[]}',b'{"version":1,"notes":{"01-Projects/Note 0.md":[1]}}'])
+@pytest.mark.parametrize('raw',[b'{',b'[]',b'{"version":2,"notes":{}}',b'{"version":"0.2.21","turn":0,"notes":[]}'])
 def test_a_memory_that_cannot_be_used_only_costs_a_full_read(notes,raw):
     names,_,scan=notes;(cfg.STATE/'known.json').write_bytes(raw)
     result,opened,_=scan()

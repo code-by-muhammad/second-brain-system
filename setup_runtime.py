@@ -798,15 +798,20 @@ def plan(root,python,protocol,toml_plan,*,home=None,selected=None,refresh=False,
                 if starts and content.index(END)<content.index(BEGIN):
                     raise ClientSkip('bad_markers','Managed protocol marker order is invalid: '+str(path))
                 block=BEGIN+'\n'+protocol.rstrip()+'\n'+END
+                if '\r\n' in content:block=block.replace('\n','\r\n')
                 if starts:
-                    # Only the text between the markers is ours, and only while nobody edited it.
+                    # Only the text between the markers is ours, and only while nobody edited it. An empty block holds nothing to keep.
                     first=content.index(BEGIN);last=content.index(END)
-                    if text_digest(content[first+len(BEGIN):last]) not in RELEASED|{text_digest(protocol)}:
+                    if text_digest(content[first+len(BEGIN):last]) not in RELEASED|{text_digest(protocol),text_digest('')}:
                         raise ClientSkip('edited_block','The instruction block was edited here and is kept as it is. Compare it with docs/AI-PROTOCOL.md of this release: '+str(path))
                     after=content[:first]+block+content[last+len(END):]
                 elif kind=='skill' and (not content.strip() or text_digest(content) in RELEASED):after=skill
+                elif kind=='skill' and '\n# Shared Second Brain' in content:
+                    # The skills of v0.1.7 to v0.2.13 had no markers: a block below would be a second set of instructions.
+                    raise ClientSkip('edited_block','This skill is the text of an older release with your changes in it, and is kept as it is. Move it away, run setup again, and put your own lines back below the END line: '+str(path))
                 elif refresh:raise ClientSkip('missing_owned_block','No existing managed protocol block.')
                 else:after=content.rstrip()+'\n\n'+block+'\n'
+                if (before or b'').startswith(b'\xef\xbb\xbf'):after='\ufeff'+after
             elif kind=='grok':
                 servers=data.get('mcpServers',{})
                 if servers in ({},None):servers={}

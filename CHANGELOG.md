@@ -16,8 +16,8 @@ What changed for the people who use this software, newest version first. Each ve
 
 ### Changed
 
-- The reminder at the end of a Claude Code turn comes only after work that left something behind: an edited file, a commit, a pull request or a release. Reading and searching no longer cause it, and Claude Code no longer shows it as an error.
-- The check after a setup tells an old instruction block, which needs a refresh, from one that you edited on purpose.
+- The reminder at the end of a Claude Code turn comes only after work that left something behind: a file changed with the editing tools, a commit, a pull request or a release. Reading and searching no longer cause it, and Claude Code no longer shows it as an error.
+- The check after a setup tells an old instruction block, which needs a refresh, from one that you edited on purpose. It no longer passes a skill that no assistant can load, or hooks that are switched off.
 
 ### Added
 

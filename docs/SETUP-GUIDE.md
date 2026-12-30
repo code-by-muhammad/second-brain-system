@@ -134,7 +134,7 @@ What each piece is, if you need to look:
 Your own text. Setup and updates write only the text between the two marker lines, and only while it is a text that a release installed:
 
 - Everything outside the markers stays: your own rules in `CLAUDE.md` or `AGENTS.md`, and your own description and sections in the skill. This is the place for your additions.
-- A block that you edited stays as it is. Setup says `Left alone: ... The instruction block was edited here`, and the check shows a WARN. Compare it with `docs/AI-PROTOCOL.md` of the release, or move your additions below the END line, put the text of that file between the markers, and run the command again.
+- A block that you edited stays as it is; only an empty one is filled. Setup says `Left alone: ... The instruction block was edited here`, and the check shows a WARN. Compare it with `docs/AI-PROTOCOL.md` of the release, or move your additions below the END line, put the text of that file between the markers, and run the command again.
 - A Claude Code hook that you removed stays out. To get both back, remove the other `brain_hooks.py` entry too and run the command again.
 
 If your assistant files are links to one shared rules or skills folder inside your home folder, the setup follows the links and keeps one copy. It does not add a second block. A shared file outside your home folder is never written. Setup tells you it was left alone, and the check shows whether it is current.
@@ -246,7 +246,9 @@ Who writes the pages. The assistant program you choose, Claude (`claude`) or Cod
 | "Startup readiness failed" during an update | The new version did not answer in time. Read the last line. "Upgrade failed; previous runtime health verified": the old version was put back and is running, so run the command once more; if it fails a second time, stop and send the full output to the maintainer of this software. Any other last line ("recovery is incomplete", "outcome is uncertain"): stop, change nothing and send the full output. |
 | "Python launcher/base pair disagrees", or the tools fail only inside the Claude desktop app on Windows | Something was installed from a terminal inside that app. Run setup from ordinary PowerShell. Ask before renaming or removing the private Python copy the app made. |
 | "Left alone: ... The instruction block was edited here", or WARN "block was edited on this device" | Somebody changed the text between the two marker lines, and setup kept it. The assistant works, but it may miss a rule of this release. See "Your own text" in section 4. |
-| "block is from an earlier release" | The file was not refreshed, for example because it was open during the update. Run the command again. |
+| "the policy at the start of a session is off", or "disableAllHooks" | Claude Code is not told about your notes when a session starts. If that was not on purpose, remove the other `brain_hooks.py` entry, or the `disableAllHooks` line, from `~/.claude/settings.json` and run the command again. |
+| "has no name and description between two --- lines" | The skill file lost its first lines. Move the file away and run the command again, then put your own text back below the END line. |
+| "block is from an earlier release", or a skill that "is from an earlier release" | The file was not refreshed, for example because it was open during the update. Run the command again. |
 | "Codex skill: separate copies" | Two copies of the skill exist, in `.codex/skills` and `.agents/skills`. Keep one, move the other to the Recycle Bin or Trash, and run the command with `--check`. |
 | "Claude Desktop is open" | Close it, or leave `claude-desktop` out of `--clients`. |
 | FAIL on a connection, hooks, instructions or skill line | Close that assistant, run the command again, then open a new chat. |

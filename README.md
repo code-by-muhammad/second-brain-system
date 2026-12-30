@@ -32,7 +32,7 @@ The same command adds a second device or repairs an incomplete setup. The [setup
 | `brain_update_current` | Updates a summary page, only with sources and only if nobody changed the page in between. |
 | `brain_health` | Reports the state of the service, the index and the sync. |
 
-No other tool is offered. An assistant cannot delete a note or change one that you wrote.
+No other tool is offered. An assistant cannot delete a note. It can write in two places only: new milestones in `00-Inbox/AI-Captures`, and summary pages, which are the pages in `02-Areas/AI-Memory`, a page `AI-Memory.md` in a project folder, and `Maps/AI-Context.md`. An update replaces a summary page as a whole, so keep your own text in other notes. The service itself adds links to new milestones to your daily notes.
 
 ## How it works
 
@@ -56,11 +56,11 @@ Three decisions shape the design:
 
 Search runs on your computer with a local model of about 130 MB, and no cloud key is needed. Note text leaves the computer in three cases:
 
-- An assistant reads a note. The text is then part of your chat with that assistant's provider.
+- An assistant searches or opens your notes. The excerpts and the text that it gets are then part of your chat with that assistant's provider.
 - You connect the notes to a Git remote. Use a private repository.
 - You turn on the wiki compiler. It sends a few notes at a time to Claude or Codex under your own account. It is off until you start it.
 
-Notes and changes that look like they hold a password or a key are refused. This is a pattern filter: it lowers the risk and proves nothing. See [SECURITY.md](SECURITY.md).
+What an assistant saves, what Git sync sends and what the wiki compiler sends is refused when it looks like it holds a password or a key. This is a pattern filter: it lowers the risk and proves nothing. Search and reading have no such filter, so an assistant can see a password that you wrote in a note. See [SECURITY.md](SECURITY.md).
 
 ## Documents
 

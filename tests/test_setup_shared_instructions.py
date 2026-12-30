@@ -233,6 +233,15 @@ def test_a_block_the_owner_edited_is_kept_and_reported(owner,refresh):
     assert {row['path'] for row in result['skipped'] if row['code']=='edited_block'}=={str(rules),str(skill)}
 
 
+@pytest.mark.parametrize('refresh',[True,False])
+def test_an_empty_block_is_filled_and_a_byte_order_mark_is_kept(owner,refresh):
+    home,_,_=owner
+    path=home/'.claude/CLAUDE.md';path.parent.mkdir()
+    path.write_bytes(b'\xef\xbb\xbf'+('# Mine\n\n'+helpers.BEGIN+'\n'+helpers.END+'\n').encode())
+    after=by_path(plan(owner,selected=['claude-code'],refresh=refresh))[str(path)]['after']
+    assert after=='\ufeff# Mine\n\n'+helpers.BEGIN+'\nnew protocol\n'+helpers.END+'\n'
+
+
 def test_windows_line_ends_do_not_make_a_released_block_look_edited(owner):
     home,_,_=owner
     path=home/'.claude/CLAUDE.md';path.parent.mkdir();path.write_bytes(BLOCK.replace('\n','\r\n').encode())
@@ -247,6 +256,21 @@ def test_a_skill_without_a_block_is_replaced_only_when_a_release_wrote_it(owner)
     assert str(path) not in by_path(plan(owner,selected=['claude-code'],refresh=True))
     after=by_path(plan(owner,selected=['claude-code']))[str(path)]['after']
     assert after.startswith('my own skill\n') and after.count(helpers.BEGIN)==1 and 'new protocol' in after
+
+
+def test_an_edited_skill_from_before_the_markers_gets_no_second_set_of_instructions(owner):
+    home,_,_=owner
+    path=home/'.claude/skills/second-brain/SKILL.md';path.parent.mkdir(parents=True)
+    path.write_text(helpers.SKILL_FRONT+'\n# Shared Second Brain\n\nThe text of v0.2.13.\n\nMy own line.\n')
+    result=plan(owner,selected=['claude-code'])
+    assert str(path) not in by_path(result) and [row['code'] for row in result['skipped'] if row['path']==str(path)]==['edited_block']
+
+
+def test_a_file_with_windows_line_ends_keeps_them(owner):
+    home,_,_=owner
+    path=home/'.claude/CLAUDE.md';path.parent.mkdir();path.write_bytes(('# Mine\n\n'+BLOCK+'More.\n').replace('\n','\r\n').encode())
+    after=by_path(plan(owner,selected=['claude-code']))[str(path)]['after']
+    assert after==('# Mine\n\n'+BLOCK+'More.\n').replace('old protocol','new protocol').replace('\n','\r\n')
 
 
 def test_every_instruction_text_that_a_release_shipped_is_known():
@@ -272,7 +296,9 @@ def test_a_hook_the_owner_removed_stays_out(owner):
     assert [row['code'] for row in result['skipped']]==['removed_hook'] and 'Stop' in result['skipped'][0]['reason']
 
 
-def test_the_acceptance_check_tells_an_edited_block_from_an_old_one_and_accepts_one_hook(owner,tmp_path,monkeypatch,capsys):
+@pytest.fixture
+def acceptance(owner,tmp_path,monkeypatch,capsys):
+    """The lines of the acceptance check for a block, the hooks and the text around the block of the skill."""
     import check_setup
     home,root,_=owner;python=Path(sys.executable);protocol=(SOURCE/'docs/AI-PROTOCOL.md').read_text(encoding='utf-8')
     (root/'state').mkdir(parents=True);(tmp_path/'vault').mkdir();(home/'.claude/skills/second-brain').mkdir(parents=True)
@@ -281,12 +307,18 @@ def test_the_acceptance_check_tells_an_edited_block_from_an_old_one_and_accepts_
     monkeypatch.setattr(sys,'argv',['check_setup.py','--root',str(root),'--home',str(home),'--clients','claude-code','--expect-version','0.2.14',
                                     '--release',str(SOURCE),'--no-service'])
     command='"'+python.as_posix()+'" "'+(root/'app/brain_hooks.py').as_posix()+'"'
-    def lines(block,events,own=''):
+    def lines(block,events,own='',front=helpers.SKILL_FRONT,kind='command',**other):
         text=check_setup.BEGIN+'\n'+block+'\n'+check_setup.END+'\n'
-        rules.write_bytes(text.encode());skill.write_bytes((helpers.SKILL_FRONT+text+own).encode())
-        settings.write_text(json.dumps({'hooks':{event:[{'hooks':[{'type':'command','command':command}]}] for event in events}}))
+        rules.write_bytes(text.encode());skill.write_bytes((front+text+own).encode())
+        settings.write_text(json.dumps({'hooks':{event:[{'hooks':[{'type':kind,'command':command}]}] for event in events},**other}))
         check_setup.rows.clear();check_setup.main()
         return {line.split(': ')[0].split(None,1)[1]:line for line in capsys.readouterr().out.splitlines() if ': ' in line and line.split()[0].isupper()}
+    return lines,protocol
+
+
+def test_the_acceptance_check_tells_an_edited_block_from_an_old_one_and_accepts_one_hook(acceptance,monkeypatch):
+    import check_setup
+    lines,protocol=acceptance
     seen=lines(protocol,('SessionStart','Stop'),'\n## My own rule\n')
     assert seen['Claude Code instructions'].startswith('PASS') and seen['Claude Code hooks'].startswith('PASS')
     assert seen['Claude Code skill'].startswith('PASS') and 'your own text' in seen['Claude Code skill']
@@ -296,5 +328,20 @@ def test_the_acceptance_check_tells_an_edited_block_from_an_old_one_and_accepts_
     assert seen['Claude Code hooks'].startswith('PASS') and 'reminder at the end of a turn is off' in seen['Claude Code hooks']
     monkeypatch.setitem(check_setup.support(),'RELEASED',{helpers.text_digest('old protocol')})
     seen=lines('old protocol',())
+    assert seen['Claude Code skill'].startswith('FAIL') and 'earlier release' in seen['Claude Code skill']
     assert seen['Claude Code instructions'].startswith('FAIL') and 'earlier release' in seen['Claude Code instructions']
     assert seen['Claude Code hooks'].startswith('FAIL') and 'none found' in seen['Claude Code hooks']
+
+
+def test_the_acceptance_check_does_not_pass_a_setup_that_no_assistant_loads(acceptance):
+    lines,protocol=acceptance;both=('SessionStart','Stop')
+    seen=lines('',both)
+    assert seen['Claude Code instructions'].startswith('FAIL') and seen['Claude Code skill'].startswith('FAIL')
+    twice=helpers.BEGIN+'\n'+protocol+'\n'+helpers.END+'\n'
+    assert lines(protocol,both,own=twice)['Claude Code skill'].startswith('FAIL')
+    for front in ('','---\nname: second-brain\n---\n','---\nname:\ndescription: x\n---\n'):
+        assert lines(protocol,both,front=front)['Claude Code skill'].startswith('FAIL')
+    assert lines(protocol,both,kind='prompt')['Claude Code hooks'].startswith('FAIL')
+    # The owner can want these two; the check says what is missing then.
+    assert 'start of a session is off' in lines(protocol,('Stop',))['Claude Code hooks']
+    for seen in (lines(protocol,('Stop',)),lines(protocol,both,disableAllHooks=True)):assert seen['Claude Code hooks'].startswith('WARN')

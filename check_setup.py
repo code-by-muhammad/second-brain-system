@@ -87,16 +87,25 @@ def instructions(path, imports=True, depth=0):
     return found
 
 
+def one_block(text):
+    """The text between the markers, or None unless there is exactly one pair in the right order."""
+    if text.count(BEGIN) != 1 or text.count(END) != 1 or text.index(END) < text.index(BEGIN):
+        return None
+    return text[text.index(BEGIN) + len(BEGIN):text.index(END)]
+
+
 def protocol(name, path, release, imports=True):
     text = instructions(path, imports)
-    starts, ends = text.count(BEGIN), text.count(END)
+    starts, ends, block = text.count(BEGIN), text.count(END), one_block(text)
     if starts == 0 and ends == 0:
         return add('FAIL', name, f'no Second Brain block is loaded from {path}')
-    if starts != 1 or ends != 1 or text.index(END) < text.index(BEGIN):
+    if block is None:
         return add('FAIL', name, f'{starts} begin and {ends} end markers loaded from {path}; exactly one pair is required')
+    if not block.strip():
+        return add('FAIL', name, f'the Second Brain block loaded from {path} is empty; run setup again')
     if release:
         digest = support()['text_digest']
-        actual = digest(text[text.index(BEGIN) + len(BEGIN):text.index(END)])
+        actual = digest(block)
         if actual != digest((release / 'docs/AI-PROTOCOL.md').read_text(encoding='utf-8')):
             if actual in support()['RELEASED']:
                 return add('FAIL', name, 'block is from an earlier release; refresh it')
@@ -132,10 +141,17 @@ def skill(name, candidates, release):
         return add('FAIL', name, 'separate copies: ' + ', '.join(map(str, real.values())))
     path = next(iter(real))
     text = path.read_text(encoding='utf-8-sig', errors='replace')
+    front = re.match(r'---[ \t]*\n(.*?)^---[ \t]*$', text, re.S | re.M)
+    if not front or not all(re.search(rf'^{key}:[ \t]*\S', front[1], re.M) for key in ('name', 'description')):
+        return add('FAIL', name, f'{path} has no name and description between two --- lines at its start: Codex requires them, and Claude Code cannot tell when to use the skill')
     digest = support()['text_digest']
     if release and digest(text) != digest((release / 'skills/second-brain/SKILL.md').read_text(encoding='utf-8')):
-        block = text[text.index(BEGIN) + len(BEGIN):text.index(END)] if BEGIN in text and END in text[text.index(BEGIN):] else ''
-        if digest(block) != digest((release / 'docs/AI-PROTOCOL.md').read_text(encoding='utf-8')):
+        block = one_block(text)
+        if (BEGIN in text or END in text) and not (block or '').strip():
+            return add('FAIL', name, f'{path} needs exactly one pair of markers with the instructions between them')
+        if digest(text if block is None else block) in support()['RELEASED'] - {digest((release / 'docs/AI-PROTOCOL.md').read_text(encoding='utf-8'))}:
+            return add('FAIL', name, f'{path} is from an earlier release; refresh it')
+        if block is None or digest(block) != digest((release / 'docs/AI-PROTOCOL.md').read_text(encoding='utf-8')):
             return add('WARN', name, f'{path} differs from this release (fine if edited on purpose)')
         return add('PASS', name, f'{path}, with your own text around the block')
     add('PASS', name, str(path))
@@ -279,10 +295,12 @@ def main():
             add('SKIP', 'Claude Code hooks', 'declined by the owner')
         else:
             try:
-                hooks = load_json(home / '.claude/settings.json', home).get('hooks') or {}
+                settings = load_json(home / '.claude/settings.json', home)
+                hooks = settings.get('hooks') or {}
                 missing, off = [], []
                 for event in ('SessionStart', 'Stop'):
-                    commands = [handler.get('command', '') for entry in hooks.get(event) or [] for handler in entry.get('hooks') or []]
+                    commands = [handler.get('command', '') for entry in hooks.get(event) or [] for handler in entry.get('hooks') or []
+                                if handler.get('type') == 'command']
                     mine = [c for c in commands if 'brain_hooks.py' in c]
                     parts = [shlex.split(c, posix=os.name != 'nt') for c in mine]
                     good = [p for p in parts if len(p) == 2 and same(p[0], python) and same(p[1], root / 'app/brain_hooks.py')]
@@ -292,10 +310,17 @@ def main():
                         missing.append(f'{event}: {len(mine)} found, {len(good)} for this runtime')
                 if len(off) == 2:
                     missing.append('none found')
-                # One hook alone is a choice made on this device; setup and updates keep it that way.
-                add('FAIL' if missing else 'PASS', 'Claude Code hooks', '; '.join(missing) or
-                    ('SessionStart, once; the reminder at the end of a turn is off' if off == ['Stop'] else
-                     'Stop, once; the policy at the start of a session is off' if off else 'SessionStart and Stop, once each'))
+                # Setup and updates keep a hook out that was removed here. Without the reminder everything still works;
+                # without the policy a new session may not think of the notes at all.
+                if missing:
+                    add('FAIL', 'Claude Code hooks', '; '.join(missing))
+                elif settings.get('disableAllHooks'):
+                    add('WARN', 'Claude Code hooks', 'set up, but disableAllHooks in ~/.claude/settings.json turns every hook off')
+                elif off == ['SessionStart']:
+                    add('WARN', 'Claude Code hooks', 'Stop, once; the policy at the start of a session is off. To get it back, remove the Stop hook too and run setup again')
+                else:
+                    add('PASS', 'Claude Code hooks', 'SessionStart, once; the reminder at the end of a turn is off' if off else
+                        'SessionStart and Stop, once each')
             except (OSError, ValueError, AttributeError, TypeError):
                 add('FAIL', 'Claude Code hooks', '~/.claude/settings.json unreadable')
     if 'codex' in clients:

@@ -298,7 +298,7 @@ def _reconcile_with(monkeypatch, *, status, manifest='m1', eligible=('A.md',)):
         return {'status': 'needs review', 'checked_at': 'now', 'reason': 'coverage_or_vector_review_required',
                 'inventory_stable': True, 'coverage': {'eligible': status['eligible'], 'manifest_sha256': 'm1'}}
 
-    async def repair(plan, counts, cursors, eligible, manifest, known):
+    async def repair(plan, files, counts, cursors, eligible, manifest, known):
         attempted.append((sorted(plan.files), sorted(plan.removed), sorted(eligible), manifest))
 
     monkeypatch.setattr(index, 'status', scan)
@@ -365,6 +365,8 @@ def test_repair_that_outlives_its_budget_ends_its_process_and_says_so(brain, mon
     report = json.loads((cfg.STATE / reconcile.RECEIPT).read_text())
     assert ended == [75] and report['repair_error_type'] == 'RepairDeadline' and report['status'] == 'needs review'
     assert report['cursors'] == {'files': 'a' * 64}  # The next pass continues where this one was.
+    import brain_store
+    assert brain_store.index_receipt()['reason'] == 'repair_deadline'  # Health can show it: it has a time.
     # The watchdog is armed for every repair and disarmed when it returns in time.
     started = [];cancelled = []
 
@@ -403,7 +405,7 @@ def test_repair_that_outlives_its_budget_ends_its_process_and_says_so(brain, mon
 def test_repair_keeps_an_upstream_exit_message_out_of_the_log_and_bounds_its_own_scan(brain, monkeypatch, capfd):
     reconcile, attempted = _reconcile_with(monkeypatch, status={'eligible': 1, '_files': {'A.md'}})
 
-    async def refused(plan, counts, cursors, eligible, manifest, known):
+    async def refused(plan, files, counts, cursors, eligible, manifest, known):
         raise SystemExit('1 validation error: cloud_api_key input_value=synthetic-secret-value')
 
     monkeypatch.setattr(reconcile, '_bounded_repair', refused)

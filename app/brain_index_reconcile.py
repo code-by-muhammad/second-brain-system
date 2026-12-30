@@ -1,6 +1,7 @@
 """Repair bounded local search drift from current Markdown, without a rebuild."""
 import asyncio
 from bisect import bisect_right
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -59,7 +60,7 @@ def _permitted(relative):
     return candidate.resolve().is_relative_to(cfg.VAULT)
 
 
-async def _repair(plan, counts, cursors, eligible, manifest, known):
+async def _repair(plan, files, counts, cursors, eligible, manifest, known):
     import brain_index_worker
     brain_index_worker.install_search_refresh()  # The repair indexes in this process.
     from basic_memory import db
@@ -114,7 +115,7 @@ async def _repair(plan, counts, cursors, eligible, manifest, known):
             vector_ids.update(deleted.relation_cleanup_entity_ids)
 
         patterns = index._patterns()
-        for path in dict.fromkeys((*_batch(plan.files, cursors, 'files'), *followups)):
+        for path in dict.fromkeys((*files, *followups)):
             try:
                 if not _permitted(path) or should_ignore_path(cfg.VAULT / path, cfg.VAULT, patterns):
                     continue
@@ -142,9 +143,9 @@ async def _repair(plan, counts, cursors, eligible, manifest, known):
         await db.shutdown_db()
 
 
-async def _bounded_repair(plan, counts, cursors, eligible, manifest, known):
+async def _bounded_repair(plan, files, counts, cursors, eligible, manifest, known):
     async with asyncio.timeout(REPAIR_SECONDS):
-        await _repair(plan, counts, cursors, eligible, manifest, known)
+        await _repair(plan, files, counts, cursors, eligible, manifest, known)
 
 
 def _scan_limit():
@@ -168,7 +169,8 @@ def _deadline_exit():
     last.daemon = True
     last.start()
     try:
-        _save({'status': 'needs review', 'checked_at': None, 'reason': 'repair_deadline', 'counts': {},
+        _save({'status': 'needs review', 'checked_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
+               'reason': 'repair_deadline', 'counts': {},
                'repair_error_type': 'RepairDeadline', 'cursors': _previous_cursors(),
                'elapsed_seconds': PASS_SECONDS})
     finally:
@@ -255,12 +257,19 @@ def main():
                         if manifest != current['coverage'].get('manifest_sha256'):
                             counts['inventory_changed'] = 1
                         else:
-                            asyncio.run(_bounded_repair(plan, counts, cursors, frozenset(eligible), manifest, known))
+                            files = _batch(plan.files, cursors, 'files')
+                            try:
+                                asyncio.run(_bounded_repair(plan, files, counts, cursors, frozenset(eligible), manifest, known))
+                            finally:
+                                # Read again below: a wrong memory must not keep a healthy note in the plan. Only this
+                                # batch, so that a long list of changed notes never costs a whole scan.
+                                known.forget(files)
                     except (Exception, SystemExit) as exc:
                         # Only the kind of failure reaches the receipt. The upstream configuration loader ends with
                         # SystemExit and a message that can quote the configuration; that message is not passed on.
                         error = type(exc).__name__
                     current = index.status(known=known)
+                    known.save(bool(current.get('inventory_stable')))
                 # The receipt is written while the watchdog is still armed: storage that stalls here ends the
                 # process like anything else in the pass.
                 _save({
