@@ -37,7 +37,7 @@ import brain_process
 # Read once, at start: reading it holds a copy of the supervisor's job handle, and a copy held while the supervisor
 # exits keeps the job's processes alive until it is closed. The limit and this process's membership cannot change.
 brain_process.SERVER_LIMIT=brain_process.memory_guard()['process_limit_bytes']
-brain_process.answer_at_normal_priority()
+brain_process.leave_low_priority(cpu=True)
 from fastmcp.server.auth import TokenVerifier, AccessToken
 import brain_store as store
 import anyio

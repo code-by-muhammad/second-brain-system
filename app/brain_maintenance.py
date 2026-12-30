@@ -212,10 +212,27 @@ def _display_text(value,limit):
 class _DailyIdentityReview(ValueError):
     """An owner-edited or ambiguous marker must not cause another entry."""
 
+def _daily_entry(p,meta,when):
+    return ('05-Daily/'+when.strftime('%Y-%m-%d-%A')+'.md','<!-- brain-capture:'+meta['event_id']+' -->',
+            '- **What / Why / How / Result / Next:** [['+_capture_link(p)+'|Saved milestone and evidence]]')
+
+def _already_linked(p,meta,when,seen):
+    """True when the daily note has exactly one entry for this capture and it is intact.
+
+    It is asked without the writer lock and reads each daily note once per pass. Every other answer goes to
+    _daily_link, which reads the note again under the lock and decides."""
+    note,marker,identity=_daily_entry(p,meta,when)
+    if note not in seen:
+        seen[note]=entries={}
+        try: lines=_read_derived(s.safe_path(note))[1].split('\n')
+        except (OSError,UnicodeError,ValueError): lines=[]
+        for line,following in zip(lines,lines[1:]+['']):
+            if line.startswith('<!-- brain-capture:'): entries[line]=None if line in entries else following
+    return seen[note].get(marker)==identity
+
 def _daily_link(p,raw,meta,when):
-    link=_capture_link(p)
-    day=when.strftime('%Y-%m-%d-%A')
-    target=s.safe_path('05-Daily/'+day+'.md'); marker='<!-- brain-capture:'+meta['event_id']+' -->'
+    note,marker,identity=_daily_entry(p,meta,when)
+    target=s.safe_path(note)
     before=None; preserve_bom=False
     if target.exists():
         raw_daily,body=_read_derived(target); before=s.digest(raw_daily)
@@ -229,7 +246,6 @@ def _daily_link(p,raw,meta,when):
             '<% moment(tp.file.title,\'YYYY-MM-DD\').add(1,\'d\').format("YYYY-MM-DD-dddd") %>':(when+timedelta(days=1)).strftime('%Y-%m-%d-%A'),
             '<% tp.file.title %>':when.strftime('%Y-%m-%d')}
         for a,b in replacements.items(): body=body.replace(a,b)
-    identity='- **What / Why / How / Result / Next:** [['+link+'|Saved milestone and evidence]]'
     lines=body.split('\n')
     markers=[i for i,line in enumerate(lines) if line==marker]
     if markers:
@@ -255,6 +271,13 @@ def _last_synced(now):
         return last if datetime.fromisoformat(last)<=datetime.fromisoformat(now) else now
     except (OSError,ValueError,TypeError,RecursionError,AttributeError): return now
 
+def _may_link(status):
+    if cfg.ROLE!='maintainer':
+        status['aggregation']='skipped: capture/search device'; return False
+    try: cfg.require_maintainer(); return True
+    except PermissionError:
+        status['aggregation']='skipped: shared ownership could not be verified; Git synchronization remains enabled'; return False
+
 def maintenance(sync=True):
     status={'at':s.stamp(),'status':'running','stage':'starting','captures_linked':0,'review':[],'git':'pending' if sync else 'not requested'}
     with FileLock(str(s.STATE/'maintenance.lock'),timeout=1):
@@ -262,63 +285,62 @@ def maintenance(sync=True):
       status['synced_at']=_last_synced(status['at'])
       save_status(status)
       try:
+       # The scan reads every capture and every derived page. A save waits for the writer lock and gives up after
+       # brain_store.WRITE_WAIT, so the lock is held only while this pass writes.
+       status['stage']='local maintenance'
+       captures=sorted((s.VAULT/'00-Inbox/AI-Captures').glob('*.md')) if _may_link(status) else []
+       unlinked=[]; seen={}
+       for p in captures:
+           try: _capture_link(p)
+           except (OSError,UnicodeError,ValueError):
+               add_review(status,p,['capture path cannot be safely linked; original preserved']); continue
+           try: _,raw=_read_derived(p); meta=parse_meta(raw)
+           except (OSError,UnicodeError,ValueError):
+               add_review(status,p,['capture could not be read; original preserved']); continue
+           if not isinstance(meta,dict) or not all(meta.get(key) for key in ('captured_at','event_id','source_app')):
+               add_review(status,p,['capture metadata missing; original preserved']); continue
+           if not all(isinstance(meta[key],str) for key in ('event_id','source_app')):
+               add_review(status,p,['invalid capture metadata types; original preserved']); continue
+           try:
+               s.clean_text(meta['event_id'],180); s.clean_text(meta['source_app'],2000)
+               if any(x in meta['event_id'] for x in ('\r','\n','-->')): raise ValueError('Invalid capture marker.')
+           except ValueError:
+               add_review(status,p,['invalid capture metadata; original preserved']); continue
+           try: when=bounded_capture_datetime(meta['captured_at'])
+           except ValueError:
+               add_review(status,p,['invalid capture date; original preserved']); continue
+           if not _already_linked(p,meta,when,seen): unlinked.append((p,raw,meta,when))
        with FileLock(str(s.STATE/'writer.lock'),timeout=30):
-        status['stage']='local maintenance'
-        can_maintain=cfg.ROLE=='maintainer'
-        if can_maintain:
-            try: cfg.require_maintainer()
-            except PermissionError:
-                can_maintain=False
-                status['aggregation']='skipped: shared ownership could not be verified; Git synchronization remains enabled'
-        else: status['aggregation']='skipped: capture/search device'
-        captures=sorted((s.VAULT/'00-Inbox/AI-Captures').glob('*.md')) if can_maintain else []
-        for p in captures:
-            try: _capture_link(p)
-            except (OSError,UnicodeError,ValueError):
-                add_review(status,p,['capture path cannot be safely linked; original preserved']); continue
-            try: _,raw=_read_derived(p); meta=parse_meta(raw)
-            except (OSError,UnicodeError,ValueError):
-                add_review(status,p,['capture could not be read; original preserved']); continue
-            if not isinstance(meta,dict) or not all(meta.get(key) for key in ('captured_at','event_id','source_app')):
-                add_review(status,p,['capture metadata missing; original preserved']); continue
-            if not all(isinstance(meta[key],str) for key in ('event_id','source_app')):
-                add_review(status,p,['invalid capture metadata types; original preserved']); continue
-            try:
-                s.clean_text(meta['event_id'],180); s.clean_text(meta['source_app'],2000)
-                if any(x in meta['event_id'] for x in ('\r','\n','-->')): raise ValueError('Invalid capture marker.')
-            except ValueError:
-                add_review(status,p,['invalid capture metadata; original preserved']); continue
-            try: when=bounded_capture_datetime(meta['captured_at'])
-            except ValueError:
-                add_review(status,p,['invalid capture date; original preserved']); continue
+        # The scan took a while, so ownership is asked again before anything is written.
+        for p,raw,meta,when in unlinked if unlinked and _may_link(status) else ():
             try:
                 if _daily_link(p,raw,meta,when): status['captures_linked']+=1
             except _DailyIdentityReview:
                 add_review(status,p,['daily capture marker has an edited, missing or ambiguous identity; owner must reconcile the existing daily entry before retry; owner content preserved'])
             except (OSError,UnicodeError,ValueError):
                 add_review(status,p,['daily note or template could not be linked; inspect the daily/template path, UTF-8, write access and concurrent changes; original preserved'])
-        for p in _derived_review_pages(status):
-            # Compiler history has no derived-header review contract. In
-            # particular, a legacy raw archive may exceed the note-size cap.
-            if _compiler_history(p): continue
-            try:
-                s.safe_path(p.relative_to(s.VAULT).as_posix())
-                _,raw=_read_derived(p); meta=frontmatter(raw,strict=True)
-            except (OSError,UnicodeError,ValueError):
-                add_review(status,p,['derived metadata could not be read; original preserved']); continue
-            if not isinstance(meta,dict) or not meta: continue
-            try: stale=review_sources(p,meta)
-            except (OSError,UnicodeError,ValueError,TypeError): stale=['source metadata could not be validated; original preserved']
-            if stale: add_review(status,p,stale)
-        # Child stdout/stderr can retain independent append descriptors. Do not
-        # copy/truncate or rename a potentially live log without writer ownership.
-        for p in (s.ROOT/'logs').glob('service-*.log'):
-            # Retired in v0.2.9: nothing appends to this file any more, so its size is no longer a growing one.
-            if p.name=='service-maintenance.log':continue
-            if p.stat().st_size>5_000_000:
-                status.update(status='needs attention',error='Operational log rotation is deferred: active logs are preserved and may continue growing.')
         from brain_wiki import cleanup
         status['completed_private_artifacts_removed']=cleanup()
+       for p in _derived_review_pages(status):
+           # Compiler history has no derived-header review contract. In
+           # particular, a legacy raw archive may exceed the note-size cap.
+           if _compiler_history(p): continue
+           try:
+               s.safe_path(p.relative_to(s.VAULT).as_posix())
+               _,raw=_read_derived(p); meta=frontmatter(raw,strict=True)
+           except (OSError,UnicodeError,ValueError):
+               add_review(status,p,['derived metadata could not be read; original preserved']); continue
+           if not isinstance(meta,dict) or not meta: continue
+           try: stale=review_sources(p,meta)
+           except (OSError,UnicodeError,ValueError,TypeError): stale=['source metadata could not be validated; original preserved']
+           if stale: add_review(status,p,stale)
+       # Child stdout/stderr can retain independent append descriptors. Do not
+       # copy/truncate or rename a potentially live log without writer ownership.
+       for p in (s.ROOT/'logs').glob('service-*.log'):
+           # Retired in v0.2.9: nothing appends to this file any more, so its size is no longer a growing one.
+           if p.name=='service-maintenance.log':continue
+           if p.stat().st_size>5_000_000:
+               status.update(status='needs attention',error='Operational log rotation is deferred: active logs are preserved and may continue growing.')
        if sync:
             status['stage']='Git synchronization'
             save_status(status)

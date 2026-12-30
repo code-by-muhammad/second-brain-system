@@ -2,7 +2,17 @@
 
 What changed for the people who use this software, newest version first. Each version links to its full notes with the measurements and the known limits. Dates are the dates of the published releases, in the order year, month, day.
 
-## v0.2.21 - not released yet
+## v0.2.22 - not released yet
+
+[Full notes](docs/RELEASE-v0.2.22.md)
+
+### Fixed
+
+- A save no longer waits for a whole maintenance pass. On a PC with a busy disk a pass took up to 20 minutes, and a save in that time was refused after 100 seconds.
+- On Windows the background passes no longer run at the low disk priority that Task Scheduler gives them. On a busy PC the check of the search index took 14 seconds instead of running out of time.
+- A save no longer fails because another program has the same note open at that moment (Windows).
+
+## v0.2.21 - 2026-12-30
 
 [Full notes](docs/RELEASE-v0.2.21.md)
 

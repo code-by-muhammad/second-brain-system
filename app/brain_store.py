@@ -13,8 +13,9 @@ import brain_settings as cfg
 
 ROOT, VAULT, STATE = cfg.ROOT, cfg.VAULT, cfg.STATE
 STATE.mkdir(parents=True, exist_ok=True)
-# A maintenance pass holds writer.lock for its whole local scan, measured at 56 to 89 seconds on 16 Dec 2026;
-# a capture that gives up sooner is lost, because nothing is kept until the lock is held. The wait stays under
+# A capture that gives up is lost, because nothing is kept until the lock is held. Until v0.2.21 a maintenance pass
+# held writer.lock for its whole scan, a minute or, on a busy disk, many; it now holds it only while it writes. Git
+# synchronization, the wiki compiler and an update still hold it for longer than one write. The wait stays under
 # the 120 second tool deadline install.py gives Codex, leaving 20 seconds for the call to reach a worker, for
 # checks and for the write. A capture that still outlasts its caller is saved, and a retry gets its receipt.
 WRITE_WAIT = 100
@@ -227,12 +228,14 @@ def _write(p:Path,text:str,kind:str,expected_sha256:str|None=None):
             safe_path(p.relative_to(VAULT).as_posix())
             if _existing_write_path(p).relative_to(VAULT).as_posix()!=p.relative_to(VAULT).as_posix():
                 raise ValueError('Concurrent path spelling change detected; original preserved.')
-            current=_note_bytes(p) if p.exists() else None
-            if current!=old:raise ValueError('Concurrent change detected. Read the current note and merge before retrying.')
+            def unchanged():
+                current=_note_bytes(p) if p.exists() else None
+                if current!=old:raise ValueError('Concurrent change detected. Read the current note and merge before retrying.')
+            unchanged()
             if old is None:
                 if os.name=='nt':os.rename(tmp,p)  # Atomic create, never overwrite a new owner file.
                 else:os.link(tmp,p)
-            else:os.replace(tmp,p)
+            else:cfg.replace(tmp,p,unchanged)
             replaced=True
         finally:
             if os.path.exists(tmp): os.unlink(tmp)

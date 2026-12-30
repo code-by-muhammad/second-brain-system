@@ -158,10 +158,11 @@ def test_owner_daily_change_during_consumed_read_is_preserved(brain,monkeypatch,
     before_capture=s.safe_path(receipt['path']).read_bytes()
     if existing:
         daily.parent.mkdir(); daily.write_bytes(b'# Original owner daily\n\n## Work Log\n')
-    owner=b'# Concurrent owner content; preserve exactly.\r\n'; read=m._read_derived; mutations=[]
+    owner=b'# Concurrent owner content; preserve exactly.\r\n'; read=m._read_derived; mutations=[]; reads=[]
     def consumed_read(path):
-        result=read(path)
-        if path==(daily if existing else template_path):
+        result=read(path); reads.append(path)
+        # A daily note that exists is read without the writer lock first; the edit comes after the read under it.
+        if reads.count(daily if existing else template_path)==1+existing and not mutations:
             daily.parent.mkdir(exist_ok=True); daily.write_bytes(owner); mutations.append('owner edit')
         return result
     monkeypatch.setattr(m,'_read_derived',consumed_read); calls=git_recorder(monkeypatch)
@@ -350,7 +351,7 @@ def test_oversized_daily_inputs_are_bounded_preserved_and_do_not_skip_git(brain,
     monkeypatch.setattr(Path,'open',wrapped); calls=git_recorder(monkeypatch)
     result=m.maintenance()
     assert result['captures_linked']==0 and result['review'] and calls==['sync']
-    assert requests==[2_000_001]
+    assert requests==[2_000_001]*(2 if target==daily else 1)
     monkeypatch.setattr(Path,'open',original)
     assert target.read_bytes()==raw and capture_path.read_bytes()==before_capture
 

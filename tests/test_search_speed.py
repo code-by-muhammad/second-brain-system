@@ -132,7 +132,7 @@ def test_the_server_leaves_the_low_priority_of_its_task():
     import psutil
     program = ('import sys; sys.path.insert(0, sys.argv[1]); import psutil, brain_process; me = psutil.Process(); '
                'me.ionice(psutil.IOPRIO_LOW); before = int(me.nice()), int(me.ionice()); '
-               'brain_process.answer_at_normal_priority(); print(before, (int(me.nice()), int(me.ionice())))')
+               'brain_process.leave_low_priority(cpu=True); print(before, (int(me.nice()), int(me.ionice())))')
     child = subprocess.run([sys.executable, '-B', '-c', program, str(APP)], capture_output=True, text=True, timeout=60,
                            creationflags=psutil.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW)
     low, normal = (int(psutil.BELOW_NORMAL_PRIORITY_CLASS), 1), (int(psutil.NORMAL_PRIORITY_CLASS), 2)
