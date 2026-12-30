@@ -234,11 +234,12 @@ def test_a_block_the_owner_edited_is_kept_and_reported(owner,refresh,change):
     assert {row['path'] for row in result['skipped'] if row['code']=='edited_block'}=={str(rules),str(skill)}
 
 
+@pytest.mark.parametrize('empty',['','  \n\t\n'])
 @pytest.mark.parametrize('refresh',[True,False])
-def test_an_empty_block_is_filled_and_a_byte_order_mark_is_kept(owner,refresh):
+def test_an_empty_block_is_filled_and_a_byte_order_mark_is_kept(owner,refresh,empty):
     home,_,_=owner
     path=home/'.claude/CLAUDE.md';path.parent.mkdir()
-    path.write_bytes(b'\xef\xbb\xbf'+('# Mine\n\n'+helpers.BEGIN+'\n'+helpers.END+'\n').encode())
+    path.write_bytes(b'\xef\xbb\xbf'+('# Mine\n\n'+helpers.BEGIN+'\n'+empty+helpers.END+'\n').encode())
     after=by_path(plan(owner,selected=['claude-code'],refresh=refresh))[str(path)]['after']
     assert after=='\ufeff# Mine\n\n'+helpers.BEGIN+'\nnew protocol\n'+helpers.END+'\n'
 
@@ -253,19 +254,13 @@ def test_a_skill_without_a_block_is_replaced_only_when_a_release_wrote_it(owner)
     home,_,_=owner
     path=home/'.claude/skills/second-brain/SKILL.md';path.parent.mkdir(parents=True);path.write_text('old skill\n')
     assert by_path(plan(owner,selected=['claude-code'],refresh=True))[str(path)]['after']=='new skill\n'
-    path.write_bytes(b'my own skill\n')
-    assert str(path) not in by_path(plan(owner,selected=['claude-code'],refresh=True))
-    after=by_path(plan(owner,selected=['claude-code']))[str(path)]['after']
-    assert after.startswith('my own skill\n') and after.count(helpers.BEGIN)==1 and 'new protocol' in after
-
-
-def test_an_edited_skill_from_before_the_markers_gets_no_second_set_of_instructions(owner):
-    home,_,_=owner
-    path=home/'.claude/skills/second-brain/SKILL.md';path.parent.mkdir(parents=True)
-    for front in (helpers.SKILL_FRONT+'\n',''):
-        path.write_text(front+'# Shared Second Brain\n\nThe text of v0.2.13.\n\nMy own line.\n')
-        result=plan(owner,selected=['claude-code'])
-        assert str(path) not in by_path(result) and [row['code'] for row in result['skipped'] if row['path']==str(path)]==['edited_block']
+    # A block below any other text would be a second set of instructions, for example below an edited skill of v0.2.13.
+    for mine in ('my own skill\n',helpers.SKILL_FRONT+'\n# Our brain\n\nThe text of v0.2.13.\n\nMy own line.\n'):
+        path.write_text(mine)
+        for refresh in (True,False):
+            result=plan(owner,selected=['claude-code'],refresh=refresh)
+            assert str(path) not in by_path(result)
+            assert [row['code'] for row in result['skipped'] if row['path']==str(path)]==['edited_block']
 
 
 def test_a_file_with_windows_line_ends_keeps_them(owner):
@@ -353,7 +348,8 @@ def test_the_acceptance_check_does_not_pass_a_setup_that_no_assistant_loads(acce
     assert seen['Claude Code instructions'].startswith('FAIL') and seen['Claude Code skill'].startswith('FAIL')
     twice=helpers.BEGIN+'\n'+protocol+'\n'+helpers.END+'\n'
     assert lines(protocol,both,own=twice)['Claude Code skill'].startswith('FAIL')
-    for front in ('','---\nname: second-brain\n---\n','---\nname:\ndescription: x\n---\n','---\nname: second-brain\ndescription: [\n---\n'):
+    for front in ('','---\nname: second-brain\n---\n','---\nname:\ndescription: x\n---\n','---\nname: second-brain\ndescription: [\n---\n',
+                  '---\nname: second-brain\ndescription: x\nadded: 2026-02-30\n---\n'):
         assert lines(protocol,both,front=front)['Claude Code skill'].startswith('FAIL')
     assert lines(protocol,both,kind='prompt')['Claude Code hooks'].startswith('FAIL')
     assert lines(protocol,both,kinds={'Stop':'prompt'})['Claude Code hooks'].startswith('FAIL')

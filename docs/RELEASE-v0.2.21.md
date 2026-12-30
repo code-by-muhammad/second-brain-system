@@ -10,7 +10,7 @@ Setup and updates now treat a skill like the rules files:
 
 - Only the text between the two `SECOND-BRAIN` markers is written. Your own description, sections and notes around it stay.
 - That text is written only while it is one that a release installed, or while it is empty. `setup_runtime.py` knows the SHA256 of each of them, from v0.1.0 on. A block that somebody edited is kept, setup prints `Left alone: ... The instruction block was edited here`, and the check gives a WARN.
-- An old skill without markers is replaced only when it is, word for word, one that a release installed. One that you had changed is kept, and setup says how to move your lines. Setup adds the block below any other text, and an update leaves such a file alone.
+- An old skill without markers is replaced only when it is, word for word, one that a release installed. Any other skill without markers is kept as it is, and setup says how to move your lines. In a rules file, setup adds the block below your text.
 - A byte order mark and Windows line ends in these files stay.
 - When one of the two Claude Code hooks was removed, setup leaves it out. Before, the next setup put it back.
 
@@ -32,7 +32,7 @@ The service compares the index with the notes every quarter of an hour and repai
 
 The check opened every note twice, and up to six times when it had something to repair. Each time it waited about 9 milliseconds for one file to open. The disk answered in less than one, while the antivirus of Windows used one to three processor cores the whole time and looks at every file that a program opens; the check runs at a low priority besides.
 
-The check now remembers the size, the times and the SHA256 of every note and opens only those that changed. An edit that kept the size and put the old time back is found as well: NTFS, APFS and the Linux file systems also keep the time of the last change, which a program does not set back. For volumes without it, each pass also reads the 48th part of the notes that was not read for longest, for at most 30 seconds, so every note within about half a day in which the computer runs. When the time runs out, the next pass goes on where this one stopped. The memory carries its own SHA256 and the version of the software; a damaged one, or one of another release, is not used. On that PC, with the priority of the service, the first pass was tried three times: it took 55 and 100 seconds, and once it ran out of time and the next one ended after 31. Every later pass took 8 seconds.
+The check now remembers the size, the times and the SHA256 of every note and opens only those that changed. An edit that kept the size and put the old time back is found as well: NTFS, APFS and the Linux file systems also keep the time of the last change, and copy and sync programs normally do not set that one back. As a safeguard, and for volumes without that time, each pass also reads again the 48th part of the notes that was not read for longest, so every note within about half a day in which the computer runs; after 30 seconds it starts no further one. When the time runs out, the next pass goes on where this one stopped. The memory carries its own SHA256 and the version of the software; a damaged one, or one of another release, is not used. On that PC, with the priority of the service, the first pass was tried three times: it took 55 and 100 seconds, and once it ran out of time and the next one ended after 31. Every later pass took 8 seconds.
 
 `brain_cli.py index status` still reads every note.
 

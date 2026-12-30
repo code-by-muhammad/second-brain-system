@@ -65,12 +65,12 @@ def one_pass(notes,monkeypatch):
     return names,run,reconcile
 
 
-def test_the_pass_that_repairs_a_note_corrects_a_wrong_memory_of_it(one_pass):
+def test_a_wrong_memory_is_corrected_and_repairs_nothing(one_pass):
     names,run,reconcile=one_pass;run();known=index.KnownNotes(cfg.STATE/reconcile.KNOWN)
     wrong=max(names);assert wrong not in known.due
     known.rows[wrong][4]='0'*64;known.changed=True;known.save(False)
     report,repaired=run()
-    assert repaired==[wrong] and report['status']=='verified'
+    assert repaired==[] and report['status']=='verified' and report['counts']['inventory_changed']==1
     assert run()[1]==[]
 
 
@@ -134,6 +134,30 @@ def test_a_slow_disk_never_keeps_a_pass_busy_with_notes_that_did_not_change(note
         result,opened,_=scan();again.update(opened)
         assert result['status']=='verified' and len(opened)<=1
     assert len(again)>20  # Not the same few each time.
+
+
+def test_notes_from_the_future_are_remembered_too(notes):
+    """The clock ran ahead when they were written, or was set back since."""
+    names,clock,scan=notes;clock[0]=HOUR-10*86_400;scan()
+    assert len(scan()[1])==1
+
+
+def test_a_note_that_another_program_holds_does_not_end_the_pass(notes,monkeypatch):
+    names,_,scan=notes;scan();original=Path.open
+    def held(self,*args,**kwargs):
+        if self.suffix=='.md':raise PermissionError(13,'in use')
+        return original(self,*args,**kwargs)
+    with monkeypatch.context() as other:
+        other.setattr(Path,'open',held);assert scan()[0]['status']=='verified'
+    # One that changed cannot be judged without its text.
+    note=cfg.VAULT/names[5];note.write_text('Changed.');os.utime(note,ns=(OLD,OLD))
+    monkeypatch.setattr(Path,'open',held)
+    result=scan()[0];assert result['status']=='needs attention' and result['error_type']=='PermissionError'
+
+
+def test_a_memory_that_cannot_be_saved_does_not_end_the_pass(notes):
+    _,_,scan=notes;(cfg.STATE/'known.tmp').mkdir()
+    assert scan()[0]['status']=='verified' and not (cfg.STATE/'known.json').exists()
 
 
 def test_the_memory_is_never_written_through_a_link(notes,tmp_path):

@@ -149,7 +149,7 @@ def test_health_shows_the_last_automatic_index_check_and_drops_an_older_failed_b
 @pytest.mark.parametrize('gone',['time','clock','database'])
 def test_an_old_check_or_one_of_an_index_that_is_gone_is_only_history(brain,monkeypatch,gone):
     monkeypatch.setattr(wiki,'status',lambda:{'status':'idle'})
-    receipt={'status':'verified','checked_at':(datetime.now(timezone.utc)-timedelta(hours={'time':4,'clock':-24}.get(gone,0))).isoformat()}
+    receipt={'status':'verified','checked_at':(datetime.now(timezone.utc)-timedelta(hours={'time':4,'clock':-.3}.get(gone,0))).isoformat()}
     if gone!='database':(brain[1]/'memory.db').write_bytes(b'')
     (brain[1]/'index-reconcile-status.json').write_text(json.dumps(receipt))
     shown=health_function()()['current_index_coverage']

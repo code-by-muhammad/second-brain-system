@@ -145,7 +145,7 @@ def skill(name, candidates, release):
     try:
         import yaml
         fields = yaml.safe_load(front[1]) if front else None
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError):
         fields = None
     if not isinstance(fields, dict) or not all(isinstance(fields.get(key), str) and fields[key].strip() for key in ('name', 'description')):
         return add('FAIL', name, f'{path} has no readable name and description between two --- lines at its start: Codex requires them, and Claude Code cannot tell when to use the skill')

@@ -4,7 +4,7 @@ No database repair, model loading, source writes or configuration creation.
 Semantic retrieval quality remains a separate acceptance test.
 """
 from __future__ import annotations
-from contextlib import closing
+from contextlib import closing,suppress
 from dataclasses import dataclass, field
 from datetime import datetime,timezone
 from functools import cache
@@ -54,7 +54,7 @@ def _kernel():
 def _changed_at(path,info):
     """When the content or the entry of a file last changed, in nanoseconds; 0 when the volume does not say.
 
-    A program that puts the old time of an edited file back does not reach this one. Windows gives it only through a
+    A program that puts the old time of an edited file back normally leaves this one alone. Windows gives it only through a
     handle. A handle for the attributes alone is no read, so the antivirus does not hold it up: 12,770 notes took 0.2 s."""
     if os.name!='nt':return info.st_ctime_ns
     api,invalid,Basic=_kernel();name=str(path);name=name if name.startswith('\\\\') else '\\\\?\\'+name
@@ -100,12 +100,13 @@ class KnownNotes:
         self.seen.add(relative)
         row=self.rows.get(relative)
         if row is None or row[:4]!=facts:return None
-        if relative in self.due and relative not in self.fresh and time.monotonic()<self.until:return None
         return {'sha256':row[4],'bytes':row[0],'empty':row[5],'body_sha256':row[6]}
+
+    def again(self,relative):return relative in self.due and relative not in self.fresh and time.monotonic()<self.until
 
     def put(self,relative,facts,note):
         # A second edit within the same tick of the clock would keep the time: a note is remembered once it is at rest.
-        if time.time_ns()-max(facts[1:3])<5_000_000_000:return
+        if abs(time.time_ns()-max(facts[1:3]))<5_000_000_000:return
         row=[*facts,note['sha256'],note['empty'],note['body_sha256'],self.number];self.fresh.add(relative)
         self.rows[relative]=row;self.changed=True
 
@@ -126,7 +127,8 @@ class KnownNotes:
             temporary.unlink(missing_ok=True)  # Never write through a link that waits under this name.
             with temporary.open('x',encoding='utf-8') as out:out.write(json.dumps({**value,'sha256':self._digest(value)},separators=(',',':')))
             os.replace(temporary,self.path);self.changed=False
-        except OSError:temporary.unlink(missing_ok=True)  # The next pass reads more notes, nothing else.
+        except OSError:  # The next pass reads more notes, nothing else.
+            with suppress(OSError):temporary.unlink()
 
 
 def _history_path(relative):
@@ -276,11 +278,16 @@ def inventory(check=lambda:None,scope_counts=None,known=None):
             if before.st_size>MAX_NOTE_BYTES: raise IndexAttention('note_size_limit')
             total+=before.st_size
             if total>MAX_TOTAL_BYTES or len(notes)>=MAX_NOTES: raise IndexAttention('inventory_limit')
+            remembered=None
             if known is not None:
                 facts=known.facts(path,before);remembered=known.get(relative,facts)
-                if remembered is not None: notes[relative]=remembered; continue
+                if remembered is not None and not known.again(relative): notes[relative]=remembered; continue
             checksum=hashlib.sha256(); size=0; empty=True; pieces=[]
-            with path.open('rb') as stream:
+            try:stream=path.open('rb')
+            except PermissionError:  # Another program holds it. Nothing says that it changed, so it waits for its next turn.
+                if remembered is None: raise
+                notes[relative]=remembered; continue
+            with stream:
                 for block in iter(lambda:stream.read(65536),b''):
                     check()
                     size+=len(block)

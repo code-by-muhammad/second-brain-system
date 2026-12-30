@@ -135,7 +135,7 @@ Your own text. Setup and updates write only the text between the two marker line
 
 - Everything outside the markers stays: your own rules in `CLAUDE.md` or `AGENTS.md`, and your own description and sections in the skill. This is the place for your additions.
 - A block that you edited stays as it is; only an empty one is filled. Setup says `Left alone: ... The instruction block was edited here`, and the check shows a WARN. Compare it with `docs/AI-PROTOCOL.md` of the release, or move your additions below the END line, put the text of that file between the markers, and run the command again.
-- A Claude Code hook that you removed stays out. To get both back, remove the other `brain_hooks.py` entry too and run the command again.
+- When you removed one of the two Claude Code hooks, it stays out. To leave both out, use `--no-hooks`. To get both back, remove the other `brain_hooks.py` entry too and run the command again.
 
 If your assistant files are links to one shared rules or skills folder inside your home folder, the setup follows the links and keeps one copy. It does not add a second block. A shared file outside your home folder is never written. Setup tells you it was left alone, and the check shows whether it is current.
 

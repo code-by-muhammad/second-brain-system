@@ -329,7 +329,7 @@ def index_receipt():
 def index_coverage():
     """The last check while it can still be true; an old one, or one of an index that is gone, only as history."""
     last=index_receipt()
-    if last and (STATE/'memory.db').is_file() and abs(datetime.now(TZ)-datetime.fromisoformat(last['checked_at']))<timedelta(hours=3): return last
+    if last and (STATE/'memory.db').is_file() and timedelta(minutes=-1)<datetime.now(TZ)-datetime.fromisoformat(last['checked_at'])<timedelta(hours=3): return last
     return {'status':'not checked',**({'last_check':last} if last else {})}
 
 def earlier(first,second):

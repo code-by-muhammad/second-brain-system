@@ -29,10 +29,10 @@ The same command adds a second device or repairs an incomplete setup. The [setup
 | `brain_search` | Finds notes by meaning and by words, and marks a note that a later one replaced. |
 | `brain_read` | Opens one note by its exact path. |
 | `brain_capture` | Saves one milestone with its source, decisions and next steps, and returns a receipt. |
-| `brain_update_current` | Updates a summary page, only with sources and only if nobody changed the page in between. |
+| `brain_update_current` | Updates a summary page on the maintainer device, only with sources and only if nobody changed the page in between. |
 | `brain_health` | Reports the state of the service, the index and the sync. |
 
-No other tool is offered. An assistant cannot delete a note. It can write in two places only: new milestones in `00-Inbox/AI-Captures`, and summary pages, which are the pages in `02-Areas/AI-Memory`, a page `AI-Memory.md` in a project folder, and `Maps/AI-Context.md`. An update replaces a summary page as a whole, so keep your own text in other notes. The service itself adds links to new milestones to your daily notes.
+No other tool is offered. An assistant cannot delete a note. It can save new milestones in `00-Inbox/AI-Captures`. On one device only, the maintainer, it can also update summary pages: the pages in `02-Areas/AI-Memory`, a page `AI-Memory.md` in a folder under `01-Projects`, and `Maps/AI-Context.md`. The wiki in `02-Areas/AI-Memory/Wiki` is refused; only the wiki compiler writes it. An update replaces a summary page as a whole, so keep your own text in other notes. The service itself adds links to new milestones to your daily notes.
 
 ## How it works
 
@@ -56,7 +56,7 @@ Three decisions shape the design:
 
 Search runs on your computer with a local model of about 130 MB, and no cloud key is needed. Note text leaves the computer in three cases:
 
-- An assistant uses the tools. What it gets is then part of your chat with that assistant's provider: at the start of a session the beginning of your context page, your profile page and the wiki index, later the excerpts of a search and the notes that it opens.
+- An assistant uses the tools. What it gets is then part of your chat with that assistant's provider: at the start of a session the beginning of your context page, your profile page and the wiki index, your project names and the path of the notes folder, later the excerpts of a search and the notes that it opens.
 - You connect the notes to a Git remote. Use a private repository.
 - You turn on the wiki compiler. It sends a few notes at a time to Claude or Codex under your own account. It is off until you start it.
 
