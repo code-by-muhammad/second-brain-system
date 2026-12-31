@@ -12,6 +12,7 @@ import uuid
 from filelock import FileLock, Timeout
 
 import brain_index as index
+import brain_process
 import brain_settings as cfg
 
 BATCH_FILES = 32
@@ -219,6 +220,7 @@ def main():
             try:
                 cfg.write_admission()
                 _measure_chunks()
+                brain_process.start_read_ahead(cfg.STATE / 'memory.db')  # The scan reads rows from all over it.
                 plan = index.RepairPlan()
                 known = index.KnownNotes(cfg.STATE / KNOWN)
                 known.reread()

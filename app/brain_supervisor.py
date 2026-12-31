@@ -221,6 +221,7 @@ if __name__=='__main__':
         entry_environment(__import__('os').environ.keys())
     processes.validate_environment(entrypoint=True)
     processes.enter_supervisor_job()
+    processes.leave_low_priority()
     if __import__('os').name=='nt' and processes.process_memory_limit() is None:
         warning='MEMORY GUARD OFF: the process memory limit could not be applied; the service runs without it'
         # Only a warning, and nothing here stops the start. A log that cannot be written sends it to standard error,

@@ -132,7 +132,7 @@ def test_the_server_leaves_the_low_priority_of_its_task():
     import psutil
     program = ('import sys; sys.path.insert(0, sys.argv[1]); import psutil, brain_process; me = psutil.Process(); '
                'me.ionice(psutil.IOPRIO_LOW); before = int(me.nice()), int(me.ionice()); '
-               'brain_process.answer_at_normal_priority(); print(before, (int(me.nice()), int(me.ionice())))')
+               'brain_process.leave_low_priority(cpu=True); print(before, (int(me.nice()), int(me.ionice())))')
     child = subprocess.run([sys.executable, '-B', '-c', program, str(APP)], capture_output=True, text=True, timeout=60,
                            creationflags=psutil.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW)
     low, normal = (int(psutil.BELOW_NORMAL_PRIORITY_CLASS), 1), (int(psutil.NORMAL_PRIORITY_CLASS), 2)
@@ -193,6 +193,15 @@ def test_a_place_that_sqlite_holds_does_not_end_the_read_ahead(index_file):
         holder.seek(5 * 1024 * 1024)
         msvcrt.locking(holder.fileno(), msvcrt.LK_UNLCK, 512)
     assert read == [4 * 1024 * 1024, 1024 * 1024], 'the first and the last part, without the middle one'
+
+
+@windows
+@pytest.mark.parametrize('kind', ['islink', 'isjunction'])
+def test_the_read_ahead_does_not_follow_a_link(index_file, monkeypatch, kind):
+    path, read = index_file
+    monkeypatch.setattr(os.path, kind, lambda _: True)
+    read_ahead(path)
+    assert read == []
 
 
 @windows

@@ -811,19 +811,23 @@ def _supervisor_limit():
 SERVER_LIMIT=None  # What brain_server read at its start, for brain_health to report without reading the job again.
 
 
-def answer_at_normal_priority():
-    """Give this process normal CPU, disk and memory priority on Windows; the caller is the one that answers people.
+def leave_low_priority(cpu=False):
+    """Give this process normal disk and memory priority on Windows, and normal CPU priority when asked.
 
-    Task Scheduler starts the service at low priority, its default for a task, and every child inherits that. The same
-    search took 6 seconds at normal and 17 to 24 at low priority. The repair, maintenance and wiki passes stay low; the
-    server itself indexes a changed note, one at a time, at its own priority. A refusal changes nothing."""
+    Task Scheduler starts the service at low priority, its default for a task, and every child inherits that. The
+    supervisor leaves the low disk priority for all of them: on a busy disk opening one note took 15 to 700 ms at low
+    and 3 to 7 ms at normal, and a pass opens 25,000. Its passes keep the low CPU priority. The server, which answers
+    people, takes the normal one: the same search took 6 seconds with it and 17 to 24 without. A refusal changes nothing."""
     if os.name!='nt':return
-    me=psutil.Process()
-    try:me.nice(psutil.NORMAL_PRIORITY_CLASS);me.ionice(psutil.IOPRIO_NORMAL)
-    except psutil.Error:pass
-    kernel=ctypes.WinDLL('kernel32');kernel.GetCurrentProcess.restype=wt.HANDLE
-    # ProcessMemoryPriority, MEMORY_PRIORITY_NORMAL: pages of a low priority process leave the file cache first.
-    kernel.SetProcessInformation(wt.HANDLE(kernel.GetCurrentProcess()),0,ctypes.byref(wt.ULONG(5)),4)
+    def memory():
+        kernel=ctypes.WinDLL('kernel32');kernel.GetCurrentProcess.restype=wt.HANDLE
+        # ProcessMemoryPriority, MEMORY_PRIORITY_NORMAL: pages of a low priority process leave the file cache first.
+        kernel.SetProcessInformation(wt.HANDLE(kernel.GetCurrentProcess()),0,ctypes.byref(wt.ULONG(5)),4)
+    def disk():psutil.Process().ionice(psutil.IOPRIO_NORMAL)
+    def processor():psutil.Process().nice(psutil.NORMAL_PRIORITY_CLASS)
+    for step in (memory,disk,processor) if cpu else (memory,disk):
+        try:step()
+        except (psutil.Error,OSError):pass
 
 
 _AHEAD=threading.Lock()
@@ -843,6 +847,7 @@ def start_read_ahead(path):
 
 def _read_ahead(path):
     try:
+        if os.path.islink(path) or os.path.isjunction(path):return  # The index is never a link; its readers refuse one.
         size=os.path.getsize(path)
         # Reading more than fits would push out what it has just brought in.
         if psutil.virtual_memory().available<size:return

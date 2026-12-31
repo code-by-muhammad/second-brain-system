@@ -74,6 +74,15 @@ def test_the_pass_that_repairs_a_note_corrects_a_wrong_memory_of_it(one_pass):
     assert run()[1]==[]
 
 
+def test_the_pass_brings_the_index_into_the_file_cache_before_it_scans(one_pass,monkeypatch):
+    import brain_process
+    names,run,reconcile=one_pass;steps=[];scan=index.status
+    monkeypatch.setattr(brain_process,'start_read_ahead',steps.append)
+    monkeypatch.setattr(index,'status',lambda **options:steps.append('scan') or scan(**options))
+    run()
+    assert steps==[cfg.STATE/'memory.db','scan']
+
+
 def test_many_changed_notes_do_not_keep_a_slow_pass_from_the_repair(one_pass,monkeypatch):
     """Every pass can open eleven notes before its time is up; twelve do not match the index and are one batch."""
     names,run,reconcile=one_pass;assert reconcile.BATCH_FILES>=12
@@ -242,7 +251,7 @@ def test_a_scan_that_ran_out_of_time_is_continued_by_the_next(notes,monkeypatch)
     assert result['status']=='verified' and 19<=len(opened)<=20+8
 
 
-@pytest.mark.parametrize('raw',[b'{',b'[]',b'{"version":2,"notes":{}}',b'{"version":"0.2.21","pass":0,"notes":[]}'])
+@pytest.mark.parametrize('raw',[b'{',b'[]',b'{"version":2,"notes":{}}',b'{"version":"0.2.22","pass":0,"notes":[]}'])
 def test_a_memory_that_cannot_be_used_only_costs_a_full_read(notes,raw):
     names,_,scan=notes;(cfg.STATE/'known.json').write_bytes(raw)
     result,opened,_=scan()
